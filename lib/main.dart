@@ -1205,16 +1205,31 @@ Keywords=telegram;todo;tasks;
 
                 Divider(height: 1, color: cs.outlineVariant),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.sync_rounded, size: 14, color: cs.onSurface.withValues(alpha: 0.55)),
-                      const SizedBox(width: 6),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Icon(Icons.sync_rounded, size: 15, color: cs.onSurface.withValues(alpha: 0.55)),
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
-                        child: Text(
-                          _lastSync.isNotEmpty ? 'Synced: $_lastSync' : 'Ready',
-                          style: TextStyle(fontSize: 11, color: cs.onSurface.withValues(alpha: 0.65), height: 1.3),
-                          softWrap: true,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Last synced',
+                              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: cs.onSurface.withValues(alpha: 0.55)),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _lastSync.isNotEmpty ? _lastSync : 'Not synced yet',
+                              style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.85)),
+                              softWrap: true,
+                            ),
+                          ],
                         ),
                       ),
                     ],
