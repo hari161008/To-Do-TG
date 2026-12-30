@@ -159,7 +159,7 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
   }
 }
 
-enum NavFilter { all, pinned, bugs, features, photos, videos, links, archived }
+enum NavFilter { all, pinned, bugs, features, changes, photos, videos, links, archived }
 
 class TodoHomePage extends StatefulWidget {
   final bool isDark;
@@ -825,6 +825,14 @@ Keywords=telegram;todo;tasks;
     'develop', 'update', 'modify', 'support', 'give a popup', 'make it',
   ];
 
+  static const List<String> _changeKeywords = [
+    'redesign', 'design', ' ui ', 'ui ', 'layout', 'roundness', 'shadow',
+    'shadows', 'icon color', 'icon shape', 'avatar size', 'nav bar', 'pill',
+    'floating card', 'floating menu', 'container', 'material expressive',
+    'instead of', 'in place of', 'transition', 'animation', 'animations',
+    'transparent', 'move up', 'adjust', 'thick', 'colors', 'background',
+  ];
+
   List<String> _effectiveTags(Map<String, dynamic> m) {
     final key = m['id'].toString();
     final meta = _localMeta[key];
@@ -836,6 +844,7 @@ Keywords=telegram;todo;tasks;
     final tags = <String>[];
     if (_bugKeywords.any((k) => text.contains(k))) tags.add('Bug');
     if (_featureKeywords.any((k) => text.contains(k))) tags.add('Feature');
+    if (_changeKeywords.any((k) => text.contains(k))) tags.add('Change');
     return tags;
   }
 
@@ -845,6 +854,7 @@ Keywords=telegram;todo;tasks;
     final current = _effectiveTags(m);
     bool isBug = current.contains('Bug');
     bool isFeature = current.contains('Feature');
+    bool isChange = current.contains('Change');
 
     final saved = await showDialog<List<String>>(
       context: context,
@@ -866,6 +876,12 @@ Keywords=telegram;todo;tasks;
                 secondary: const Icon(Icons.auto_awesome_rounded),
                 title: const Text('Features'),
               ),
+              CheckboxListTile(
+                value: isChange,
+                onChanged: (v) => setDlg(() => isChange = v == true),
+                secondary: const Icon(Icons.palette_rounded),
+                title: const Text('Changes'),
+              ),
             ],
           ),
           actions: [
@@ -882,6 +898,7 @@ Keywords=telegram;todo;tasks;
                 final next = <String>[];
                 if (isBug) next.add('Bug');
                 if (isFeature) next.add('Feature');
+                if (isChange) next.add('Change');
                 Navigator.pop(ctx, next);
               },
               child: const Text('Save'),
@@ -1049,6 +1066,7 @@ Keywords=telegram;todo;tasks;
       if (_filter == NavFilter.pinned && meta['pinned'] != true) return false;
       if (_filter == NavFilter.bugs && !tags.contains('Bug')) return false;
       if (_filter == NavFilter.features && !tags.contains('Feature')) return false;
+      if (_filter == NavFilter.changes && !tags.contains('Change')) return false;
       if (_filter == NavFilter.photos && !hasPhoto) return false;
       if (_filter == NavFilter.videos && !hasVideo) return false;
       if (_filter == NavFilter.links && !hasLink) return false;
@@ -1190,6 +1208,7 @@ Keywords=telegram;todo;tasks;
                       const _SidebarSectionLabel('Categories'),
                       _NavTile(icon: Icons.bug_report_rounded, label: 'Bugs', count: _messages.where((m) => _effectiveTags(m).contains('Bug')).length, selected: _filter == NavFilter.bugs, onTap: () => setState(() => _filter = NavFilter.bugs)),
                       _NavTile(icon: Icons.auto_awesome_rounded, label: 'Features', count: _messages.where((m) => _effectiveTags(m).contains('Feature')).length, selected: _filter == NavFilter.features, onTap: () => setState(() => _filter = NavFilter.features)),
+                      _NavTile(icon: Icons.palette_rounded, label: 'Changes', count: _messages.where((m) => _effectiveTags(m).contains('Change')).length, selected: _filter == NavFilter.changes, onTap: () => setState(() => _filter = NavFilter.changes)),
 
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
@@ -1422,24 +1441,31 @@ Keywords=telegram;todo;tasks;
     int i = 0;
 
     // Sort longest keywords first to match cleanly
-    final allMatches = <({int start, int end, bool isBug})>[];
+    final allMatches = <({int start, int end, String kind})>[];
     for (final kw in _bugKeywords) {
       int idx = lower.indexOf(kw);
       while (idx != -1) {
-        allMatches.add((start: idx, end: idx + kw.length, isBug: true));
+        allMatches.add((start: idx, end: idx + kw.length, kind: 'bug'));
         idx = lower.indexOf(kw, idx + kw.length);
       }
     }
     for (final kw in _featureKeywords) {
       int idx = lower.indexOf(kw);
       while (idx != -1) {
-        allMatches.add((start: idx, end: idx + kw.length, isBug: false));
+        allMatches.add((start: idx, end: idx + kw.length, kind: 'feature'));
+        idx = lower.indexOf(kw, idx + kw.length);
+      }
+    }
+    for (final kw in _changeKeywords) {
+      int idx = lower.indexOf(kw);
+      while (idx != -1) {
+        allMatches.add((start: idx, end: idx + kw.length, kind: 'change'));
         idx = lower.indexOf(kw, idx + kw.length);
       }
     }
 
     allMatches.sort((a, b) => a.start != b.start ? a.start.compareTo(b.start) : b.end.compareTo(a.end));
-    final merged = <({int start, int end, bool isBug})>[];
+    final merged = <({int start, int end, String kind})>[];
     for (final m in allMatches) {
       if (merged.isEmpty || m.start >= merged.last.end) {
         merged.add(m);
@@ -1450,7 +1476,9 @@ Keywords=telegram;todo;tasks;
       if (m.start > i) {
         spans.add(TextSpan(text: text.substring(i, m.start)));
       }
-      final color = m.isBug ? cs.error : cs.primary;
+      final color = m.kind == 'bug'
+          ? cs.error
+          : (m.kind == 'change' ? const Color(0xFFE5A50A) : cs.primary);
       spans.add(
         TextSpan(
           text: text.substring(m.start, m.end),
@@ -1479,7 +1507,7 @@ Keywords=telegram;todo;tasks;
     final meta = Map<String, dynamic>.from(_localMeta[id.toString()] ?? {});
     final pinned = meta['pinned'] == true;
     final tags = _effectiveTags(m);
-    final isDualMatch = tags.contains('Bug') && tags.contains('Feature');
+    final isDualMatch = tags.length >= 2;
     final fwd = m['forwarded'] as Map<String, dynamic>?;
     final text = (m['plain_text'] ?? '').toString();
     final reactions = List<Map<String, dynamic>>.from(m['reactions'] ?? []);
@@ -1541,7 +1569,7 @@ Keywords=telegram;todo;tasks;
                             visualDensity: VisualDensity.compact,
                             icon: Icon(Icons.label_outline_rounded, size: 17, color: cs.onSurface.withValues(alpha: 0.55)),
                             onPressed: () => _showTagDialog(m),
-                            tooltip: 'Tag (Bugs / Features)',
+                            tooltip: 'Tag (Bugs / Features / Changes)',
                           ),
                           IconButton(
                             visualDensity: VisualDensity.compact,
