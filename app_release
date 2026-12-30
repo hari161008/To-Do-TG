@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Location-independent project root
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+echo "==> Building Flutter Linux release..."
+flutter build linux --release
+
+APPDIR="/tmp/MyTgTodoList.AppDir"
+DIST_DIR="${XDG_DOWNLOAD_DIR:-${HOME}/Downloads}/Linux Release"
+OUT_APPIMAGE="$DIST_DIR/To_Do_TG-x86_64.AppImage"
+
+rm -rf "$APPDIR"
+mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps" "$DIST_DIR"
+
+# Copy Flutter release bundle
+cp -r "$SCRIPT_DIR/build/linux/x64/release/bundle/"* "$APPDIR/usr/bin/"
+cp "$SCRIPT_DIR/telethon_bridge.py" "$APPDIR/usr/bin/telethon_bridge.py"
+chmod +x "$APPDIR/usr/bin/my_tg_todo_list" "$APPDIR/usr/bin/telethon_bridge.py"
+
+# AppRun entrypoint
+cat << 'EOF' > "$APPDIR/AppRun"
+#!/usr/bin/env bash
+HERE="$(dirname "$(readlink -f "$0")")"
+export APPDIR="$HERE"
+export LD_LIBRARY_PATH="$HERE/usr/bin/lib:${LD_LIBRARY_PATH:-}"
+exec "$HERE/usr/bin/my_tg_todo_list" "$@"
+EOF
+chmod +x "$APPDIR/AppRun"
+
+# Desktop file & SVG icon
+cat << 'EOF' > "$APPDIR/my_tg_todo_list.desktop"
+[Desktop Entry]
+Name=To Do TG
+Comment=Manage your Telegram To-Do topic with bugs, features, and media
+Exec=my_tg_todo_list
+Icon=my_tg_todo_list
+Terminal=false
+Type=Application
+Categories=Utility;Office;
+EOF
+cp "$APPDIR/my_tg_todo_list.desktop" "$APPDIR/usr/share/applications/my_tg_todo_list.desktop"
+
+cat << 'EOF' > "$APPDIR/my_tg_todo_list.svg"
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#3584E4"/>
+  <path d="M36 44h56M36 64h56M36 84h36" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+</svg>
+EOF
+cp "$APPDIR/my_tg_todo_list.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/my_tg_todo_list.svg"
+
+# Locate or download appimagetool
+APPIMAGETOOL=""
+if command -v appimagetool >/dev/null 2>&1; then
+  APPIMAGETOOL="appimagetool"
+else
+  CACHE_TOOL="${HOME}/.cache/appimagetool-x86_64.AppImage"
+  if [ ! -f "$CACHE_TOOL" ]; then
+    echo "==> Downloading appimagetool..."
+    mkdir -p "${HOME}/.cache"
+    curl -fL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o "$CACHE_TOOL"
+    chmod +x "$CACHE_TOOL"
+  fi
+  APPIMAGETOOL="$CACHE_TOOL"
+fi
+
+echo "==> Packaging AppImage..."
+TMP_OUT="${OUT_APPIMAGE}.tmp"
+rm -f "$TMP_OUT"
+if [ "$APPIMAGETOOL" = "appimagetool" ]; then
+  ARCH=x86_64 appimagetool "$APPDIR" "$TMP_OUT"
+else
+  ARCH=x86_64 "$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" "$TMP_OUT"
+fi
+mv -f "$TMP_OUT" "$OUT_APPIMAGE"
+
+rm -rf "$APPDIR"
+echo "✓ Portable AppImage created: $OUT_APPIMAGE"
