@@ -14,6 +14,7 @@ class AppPaths {
   bool hasSavedDataDir = false;
   String geminiApiKey = '';
   int? customThemeColor;
+  bool isDarkMode = true;
 
   AppPaths() {
     final env = Platform.environment;
@@ -60,6 +61,7 @@ class AppPaths {
         geminiApiKey = (cfg['gemini_api_key'] ?? '').toString().trim();
         final rawColor = cfg['custom_theme_color'];
         if (rawColor is int) customThemeColor = rawColor;
+        if (cfg['dark_mode'] is bool) isDarkMode = cfg['dark_mode'] as bool;
       } catch (_) {}
     }
 
@@ -75,6 +77,7 @@ class AppPaths {
       if (hasSavedDataDir) 'data_dir': dataDir,
       if (geminiApiKey.isNotEmpty) 'gemini_api_key': geminiApiKey,
       if (customThemeColor != null) 'custom_theme_color': customThemeColor,
+      'dark_mode': isDarkMode,
     };
     await sf.writeAsString(const JsonEncoder.withIndent('  ').convert(payload));
   }
@@ -92,6 +95,11 @@ class AppPaths {
 
   Future<void> saveCustomThemeColor(int? argb) async {
     customThemeColor = argb;
+    await _writeSettings();
+  }
+
+  Future<void> saveDarkMode(bool dark) async {
+    isDarkMode = dark;
     await _writeSettings();
   }
 }
@@ -113,7 +121,7 @@ class MyTgTodoApp extends StatefulWidget {
 }
 
 class _MyTgTodoAppState extends State<MyTgTodoApp> {
-  ThemeMode _themeMode = ThemeMode.dark;
+  ThemeMode _themeMode = kPaths.isDarkMode ? ThemeMode.dark : ThemeMode.light;
   Color? _pfpAccentColor;
   Color? _customColor = kPaths.customThemeColor != null ? Color(kPaths.customThemeColor!) : null;
   String? _lastTitleBarKey;
@@ -134,9 +142,11 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
   }
 
   void _toggleTheme() {
+    final nextDark = _themeMode != ThemeMode.dark;
     setState(() {
-      _themeMode = _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+      _themeMode = nextDark ? ThemeMode.dark : ThemeMode.light;
     });
+    kPaths.saveDarkMode(nextDark);
   }
 
   void _setPfpAccentColor(Color? c) {
@@ -3041,8 +3051,8 @@ ${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
         },
       }));
 
-      final res = await req.close().timeout(const Duration(seconds: 90));
-      final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 30));
+      final res = await req.close().timeout(const Duration(seconds: 300));
+      final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 60));
       if (res.statusCode != 200) {
         throw Exception('HTTP ${res.statusCode} ($model): $body');
       }
