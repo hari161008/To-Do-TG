@@ -2883,10 +2883,6 @@ Keywords=telegram;todo;tasks;
   Widget _buildMessageCard(Map<String, dynamic> m, Map<int, List<Map<String, dynamic>>> repliesByParent) {
     final cs = Theme.of(context).colorScheme;
     final id = m['id'] as int;
-    final meta = Map<String, dynamic>.from(_localMeta[id.toString()] ?? {});
-    final pinned = meta['pinned'] == true;
-    final tags = _effectiveTags(m);
-    final isDualMatch = tags.length >= 2;
     final isHighlighted = _messageGroupIds(m).contains(_highlightedMessageId);
     final nestedReplies = _buildNestedReplies(id, repliesByParent);
 
@@ -2917,12 +2913,7 @@ Keywords=telegram;todo;tasks;
                   : null,
               color: isHighlighted
                   ? Color.alphaBlend(cs.primary.withValues(alpha: 0.16), cs.surface)
-                  : (pinned || isDualMatch)
-                      ? Color.alphaBlend(
-                          (pinned ? cs.primary : cs.error).withValues(alpha: 0.08),
-                          cs.surface,
-                        )
-                      : cs.surface,
+                  : cs.surface,
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Column(
