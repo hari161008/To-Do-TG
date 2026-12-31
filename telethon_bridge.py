@@ -591,6 +591,7 @@ async def cmd_refresh() -> dict:
                     "full_date": local_dt.strftime("%d.%m.%Y %H:%M:%S"),
                     "fwd_date": "",
                     "reply_to": reply_to,
+                    "grouped_id": str(msg.grouped_id) if getattr(msg, "grouped_id", None) else None,
                     "plain_text": plain_text,
                     "media": media,
                     "reactions": reactions,

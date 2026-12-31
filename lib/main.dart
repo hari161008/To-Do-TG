@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -1681,12 +1682,145 @@ Keywords=telegram;todo;tasks;
     );
   }
 
+  List<int> _messageGroupIds(Map<String, dynamic> m) {
+    final raw = m['_group_ids'];
+    if (raw is List) {
+      final ids = raw.whereType<int>().toList();
+      if (ids.isNotEmpty) return ids;
+    }
+    final id = m['id'];
+    return id is int ? [id] : const [];
+  }
+
+  bool _hasAnyMedia(Map<String, dynamic> m) {
+    final mMedia = (m['media'] as List?) ?? const [];
+    final fwd = m['forwarded'] as Map<String, dynamic>?;
+    final fwdMedia = (fwd?['media'] as List?) ?? const [];
+    return mMedia.isNotEmpty || fwdMedia.isNotEmpty;
+  }
+
+  String _effectivePlainText(Map<String, dynamic> m) {
+    final direct = (m['plain_text'] ?? '').toString().trim();
+    if (direct.isNotEmpty) return direct;
+    final fwd = m['forwarded'] as Map<String, dynamic>?;
+    return (fwd?['plain_text'] ?? '').toString().trim();
+  }
+
+  bool _isSameMediaAlbum(Map<String, dynamic> anchor, Map<String, dynamic> candidate) {
+    final g1 = (anchor['grouped_id'] ?? '').toString().trim();
+    final g2 = (candidate['grouped_id'] ?? '').toString().trim();
+    if (g1.isNotEmpty && g2.isNotEmpty) {
+      return g1 == g2;
+    }
+
+    if (!_hasAnyMedia(anchor) || !_hasAnyMedia(candidate)) return false;
+    if ((anchor['from_name'] ?? '') != (candidate['from_name'] ?? '')) return false;
+    if (_replyParentId(anchor) != _replyParentId(candidate)) return false;
+
+    final fwdA = anchor['forwarded'] as Map<String, dynamic>?;
+    final fwdB = candidate['forwarded'] as Map<String, dynamic>?;
+    if ((fwdA != null) != (fwdB != null)) return false;
+    if (fwdA != null && fwdB != null) {
+      if ((fwdA['from_name'] ?? '') != (fwdB['from_name'] ?? '')) return false;
+      final fdStrA = (fwdA['fwd_date'] ?? '').toString().trim();
+      final fdStrB = (fwdB['fwd_date'] ?? '').toString().trim();
+      final fdtA = _parseDateTimeString(fdStrA);
+      final fdtB = _parseDateTimeString(fdStrB);
+      if (fdtA != null && fdtB != null) {
+        if (fdtB.difference(fdtA).inSeconds.abs() > 2) return false;
+      } else if (fdStrA.isNotEmpty && fdStrB.isNotEmpty && fdStrA != fdStrB) {
+        return false;
+      }
+    }
+
+    final dtA = _parseMessageDateTime(anchor);
+    final dtB = _parseMessageDateTime(candidate);
+    if (dtA != null && dtB != null) {
+      if (dtB.difference(dtA).inSeconds.abs() > 2) return false;
+    } else {
+      final fdA = (anchor['full_date'] ?? anchor['time'] ?? '').toString().trim();
+      final fdB = (candidate['full_date'] ?? candidate['time'] ?? '').toString().trim();
+      if (fdA.isEmpty || fdA != fdB) return false;
+    }
+
+    final textA = _effectivePlainText(anchor);
+    final textB = _effectivePlainText(candidate);
+    if (textA.isNotEmpty && textB.isNotEmpty) return false;
+
+    return true;
+  }
+
+  Map<String, dynamic> _mergeAlbumGroup(List<Map<String, dynamic>> group) {
+    if (group.length == 1) return group.first;
+
+    Map<String, dynamic> primary = group.first;
+    for (final m in group) {
+      if (_effectivePlainText(m).isNotEmpty) {
+        primary = m;
+        break;
+      }
+    }
+
+    final merged = Map<String, dynamic>.from(primary);
+    merged['_group_ids'] = [
+      for (final m in group)
+        if (m['id'] is int) m['id'] as int,
+    ];
+
+    final combinedMedia = <dynamic>[];
+    final combinedFwdMedia = <dynamic>[];
+    List<dynamic> bestReactions = List<dynamic>.from(primary['reactions'] ?? const []);
+
+    for (final m in group) {
+      final mMedia = m['media'] as List?;
+      if (mMedia != null && mMedia.isNotEmpty) combinedMedia.addAll(mMedia);
+      final fwd = m['forwarded'] as Map<String, dynamic>?;
+      final fwdMedia = fwd?['media'] as List?;
+      if (fwdMedia != null && fwdMedia.isNotEmpty) combinedFwdMedia.addAll(fwdMedia);
+      if (bestReactions.isEmpty) {
+        final r = m['reactions'] as List?;
+        if (r != null && r.isNotEmpty) bestReactions = List<dynamic>.from(r);
+      }
+    }
+
+    merged['media'] = combinedMedia;
+    if (merged['forwarded'] is Map<String, dynamic>) {
+      final fwdCopy = Map<String, dynamic>.from(merged['forwarded'] as Map<String, dynamic>);
+      fwdCopy['media'] = combinedFwdMedia;
+      merged['forwarded'] = fwdCopy;
+    }
+    merged['reactions'] = bestReactions;
+    return merged;
+  }
+
+  List<Map<String, dynamic>> _mergeMediaAlbums(List<Map<String, dynamic>> source) {
+    final ordered = source.where((m) => m['type'] == 'message' && m['id'] is int).toList()
+      ..sort((a, b) => (a['id'] as int).compareTo(b['id'] as int));
+    if (ordered.isEmpty) return const [];
+
+    final mergedOut = <Map<String, dynamic>>[];
+    var currentGroup = <Map<String, dynamic>>[ordered.first];
+
+    for (var i = 1; i < ordered.length; i++) {
+      final msg = ordered[i];
+      if (_isSameMediaAlbum(currentGroup.first, msg)) {
+        currentGroup.add(msg);
+      } else {
+        mergedOut.add(_mergeAlbumGroup(currentGroup));
+        currentGroup = [msg];
+      }
+    }
+    mergedOut.add(_mergeAlbumGroup(currentGroup));
+    return mergedOut;
+  }
+
   List<Map<String, dynamic>> get _filteredMessages {
-    final source = _filter == NavFilter.archived ? _archived : _messages;
+    final source = _mergeMediaAlbums(_filter == NavFilter.archived ? _archived : _messages);
     final q = _searchQuery.trim().toLowerCase();
     return source.where((m) {
       if (m['type'] != 'message') return false;
       final mid = m['id'].toString();
+      final groupIds = _messageGroupIds(m);
       final meta = _localMeta[mid] as Map<String, dynamic>?;
       final fwd = m['forwarded'] as Map<String, dynamic>?;
       final mMedia = (m['media'] as List?) ?? const [];
@@ -1703,7 +1837,8 @@ Keywords=telegram;todo;tasks;
       if (_filter == NavFilter.videos && !hasVideo) return false;
 
       if (_filter == NavFilter.links || q.isNotEmpty) {
-        final blob = '#$mid ${m['from_name'] ?? ''} ${m['plain_text'] ?? ''} ${fwd?['from_name'] ?? ''} ${fwd?['plain_text'] ?? ''} ${tags.join(' ')}'.toLowerCase();
+        final idBlob = groupIds.map((gid) => '#$gid').join(' ');
+        final blob = '$idBlob ${m['from_name'] ?? ''} ${m['plain_text'] ?? ''} ${fwd?['from_name'] ?? ''} ${fwd?['plain_text'] ?? ''} ${tags.join(' ')}'.toLowerCase();
         if (_filter == NavFilter.links && !blob.contains('http://') && !blob.contains('https://')) return false;
         if (q.isNotEmpty && !blob.contains(q)) return false;
       }
@@ -1843,6 +1978,9 @@ Keywords=telegram;todo;tasks;
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final items = _filteredMessages;
+    final grouped = _groupMessagesWithReplies(items);
+    final topLevelItems = grouped.topLevel;
+    final repliesByParent = grouped.repliesByParent;
 
     int pinnedCount = 0;
     int bugCount = 0;
@@ -2150,7 +2288,7 @@ Keywords=telegram;todo;tasks;
                 Expanded(
                   child: _filter == NavFilter.aiSummary
                       ? _buildAiSummaryView(cs)
-                      : items.isEmpty
+                      : topLevelItems.isEmpty
                           ? Center(child: Text('No messages match this filter.', style: TextStyle(color: cs.onSurface.withValues(alpha: 0.6))))
                           : Scrollbar(
                               controller: _feedScrollCtrl,
@@ -2158,11 +2296,11 @@ Keywords=telegram;todo;tasks;
                               child: ListView.builder(
                                 controller: _feedScrollCtrl,
                                 padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                                itemCount: items.length,
+                                itemCount: topLevelItems.length,
                                 itemBuilder: (ctx, index) {
                                   if (index < _builtMinIndex) _builtMinIndex = index;
                                   if (index > _builtMaxIndex) _builtMaxIndex = index;
-                                  return _buildMessageCard(items[index]);
+                                  return _buildMessageCard(topLevelItems[index], repliesByParent);
                                 },
                               ),
                             ),
@@ -2385,18 +2523,288 @@ Keywords=telegram;todo;tasks;
     );
   }
 
-  Widget _buildMessageCard(Map<String, dynamic> m) {
+  int? _replyParentId(Map<String, dynamic> m) {
+    final raw = m['reply_to'];
+    if (raw == null) return null;
+    if (raw is int) return raw;
+    return int.tryParse(raw.toString().trim());
+  }
+
+  ({
+    List<Map<String, dynamic>> topLevel,
+    Map<int, List<Map<String, dynamic>>> repliesByParent,
+    int Function(int id) rootParentOf,
+  }) _groupMessagesWithReplies(List<Map<String, dynamic>> items) {
+    final visibleIds = <int>{};
+    final aliasToPrimary = <int, int>{};
+    for (final m in items) {
+      final primaryId = m['id'];
+      if (primaryId is! int) continue;
+      visibleIds.add(primaryId);
+      for (final gid in _messageGroupIds(m)) {
+        aliasToPrimary[gid] = primaryId;
+      }
+    }
+    final parentOf = <int, int>{};
+    final repliesByParent = <int, List<Map<String, dynamic>>>{};
+
+    for (final m in items) {
+      final id = m['id'];
+      if (id is! int) continue;
+      final rawPid = _replyParentId(m);
+      final pid = rawPid != null ? (aliasToPrimary[rawPid] ?? rawPid) : null;
+      if (pid == null || pid == id || !visibleIds.contains(pid)) continue;
+
+      // Guard against cyclic reply_to chains.
+      var cur = pid;
+      var cyclic = false;
+      for (var steps = 0; steps < visibleIds.length; steps++) {
+        final next = parentOf[cur];
+        if (next == null) break;
+        if (next == id) {
+          cyclic = true;
+          break;
+        }
+        cur = next;
+      }
+      if (cyclic) continue;
+
+      parentOf[id] = pid;
+      repliesByParent.putIfAbsent(pid, () => []).add(m);
+    }
+
+    for (final list in repliesByParent.values) {
+      list.sort((a, b) => (a['id'] as int).compareTo(b['id'] as int));
+    }
+
+    final topLevel = items.where((m) => !parentOf.containsKey(m['id'])).toList();
+
+    int rootParentOf(int id) {
+      var cur = aliasToPrimary[id] ?? id;
+      for (var steps = 0; steps < visibleIds.length; steps++) {
+        final next = parentOf[cur];
+        if (next == null) break;
+        cur = next;
+      }
+      return cur;
+    }
+
+    return (
+      topLevel: topLevel,
+      repliesByParent: repliesByParent,
+      rootParentOf: rootParentOf,
+    );
+  }
+
+  Widget _buildMessageContent(Map<String, dynamic> m, {required bool isReply}) {
+    final cs = Theme.of(context).colorScheme;
+    final id = m['id'] as int;
+    final meta = Map<String, dynamic>.from(_localMeta[id.toString()] ?? {});
+    final pinned = meta['pinned'] == true;
+    final tags = _effectiveTags(m);
+    final fwd = m['forwarded'] as Map<String, dynamic>?;
+    final text = (m['plain_text'] ?? '').toString();
+    final reactions = List<Map<String, dynamic>>.from(m['reactions'] ?? []);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            if (_batchMode && isReply)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: Checkbox(
+                    value: _selectedIds.contains(id),
+                    onChanged: (v) => setState(() {
+                      if (v == true) {
+                        _selectedIds.add(id);
+                      } else {
+                        _selectedIds.remove(id);
+                      }
+                    }),
+                  ),
+                ),
+              ),
+            if (isReply)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Icon(Icons.reply_rounded, size: 15, color: cs.primary),
+              ),
+            Text(
+              '${m['from_name'] ?? 'Unknown'}',
+              style: TextStyle(fontWeight: FontWeight.w700, color: cs.primary, fontSize: isReply ? 13 : 13.5),
+            ),
+            const SizedBox(width: 8),
+            SelectableText('#$id', style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.55))),
+            const SizedBox(width: 2),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+              icon: Icon(Icons.copy_rounded, size: 13, color: cs.onSurface.withValues(alpha: 0.45)),
+              onPressed: () => _copyToClipboard('#$id'),
+              tooltip: 'Copy #$id',
+            ),
+            const Spacer(),
+            ...tags.map((t) => Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(color: cs.primary.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(20)),
+                    child: Text(t, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: cs.primary)),
+                  ),
+                )),
+            if (_filter != NavFilter.archived) ...[
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: Icon(pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined, size: 17, color: pinned ? cs.primary : cs.onSurface.withValues(alpha: 0.50)),
+                onPressed: () => _togglePin(id),
+                tooltip: 'Pin',
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.label_outline_rounded, size: 17, color: cs.onSurface.withValues(alpha: 0.50)),
+                onPressed: () => _showTagDialog(m),
+                tooltip: 'Tag (Bugs / Features / Changes)',
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.delete_outline_rounded, size: 17, color: cs.error.withValues(alpha: 0.85)),
+                onPressed: () => _confirmDelete(_messageGroupIds(m)),
+                tooltip: 'Delete from Telegram',
+              ),
+            ],
+          ],
+        ),
+        if (fwd != null)
+          Container(
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.only(left: 10),
+            decoration: BoxDecoration(border: Border(left: BorderSide(color: cs.primary, width: 3))),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Forwarded from ${fwd['from_name']}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: cs.primary)),
+                _buildMediaList(
+                  List<dynamic>.from(fwd['media'] ?? []),
+                  copyText: _formatMsgCopy(id, fwd['plain_text']?.toString()),
+                  copyLabel: '#$id',
+                ),
+                if ((fwd['plain_text'] ?? '').toString().isNotEmpty)
+                  _buildHighlightedText(fwd['plain_text'].toString(), cs, fontSize: 13.5, height: 1.45),
+              ],
+            ),
+          ),
+        _buildMediaList(
+          List<dynamic>.from(m['media'] ?? []),
+          copyText: _formatMsgCopy(id, text),
+          copyLabel: '#$id',
+        ),
+        if (text.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: _buildHighlightedText(text, cs),
+          ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            ...reactions.map((r) => Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(20)),
+                    child: Text('${r['emoji']} ${r['count']}', style: const TextStyle(fontSize: 12)),
+                  ),
+                )),
+            const Spacer(),
+            Text(
+              (m['full_date'] ?? m['time'] ?? '').toString(),
+              style: TextStyle(fontSize: 11, color: cs.onSurface.withValues(alpha: 0.55)),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildNestedReplies(
+    int parentId,
+    Map<int, List<Map<String, dynamic>>> repliesByParent, {
+    int depth = 0,
+  }) {
+    if (depth >= 4) return const [];
+    final replies = repliesByParent[parentId];
+    if (replies == null || replies.isEmpty) return const [];
+    final cs = Theme.of(context).colorScheme;
+
+    return [
+      for (var i = 0; i < replies.length; i++)
+        Builder(builder: (context) {
+          final reply = replies[i];
+          final replyId = reply['id'] as int;
+          final isHighlighted = _messageGroupIds(reply).contains(_highlightedMessageId);
+          final hasNextSibling = i < replies.length - 1;
+          final childReplies = _buildNestedReplies(replyId, repliesByParent, depth: depth + 1);
+
+          return IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  width: 26,
+                  child: CustomPaint(
+                    painter: _ReplyConnectorPainter(
+                      color: cs.primary.withValues(alpha: 0.75),
+                      hasNextSibling: hasNextSibling,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Container(
+                      key: isHighlighted ? _highlightedCardKey : null,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: isHighlighted
+                            ? Color.alphaBlend(cs.primary.withValues(alpha: 0.24), cs.surface)
+                            : cs.primary.withValues(alpha: 0.11),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isHighlighted ? cs.primary : cs.primary.withValues(alpha: 0.35),
+                          width: isHighlighted ? 2 : 1,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildMessageContent(reply, isReply: true),
+                          ...childReplies,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+    ];
+  }
+
+  Widget _buildMessageCard(Map<String, dynamic> m, Map<int, List<Map<String, dynamic>>> repliesByParent) {
     final cs = Theme.of(context).colorScheme;
     final id = m['id'] as int;
     final meta = Map<String, dynamic>.from(_localMeta[id.toString()] ?? {});
     final pinned = meta['pinned'] == true;
     final tags = _effectiveTags(m);
     final isDualMatch = tags.length >= 2;
-    final fwd = m['forwarded'] as Map<String, dynamic>?;
-    final text = (m['plain_text'] ?? '').toString();
-    final reactions = List<Map<String, dynamic>>.from(m['reactions'] ?? []);
-
-    final isHighlighted = id == _highlightedMessageId;
+    final isHighlighted = _messageGroupIds(m).contains(_highlightedMessageId);
+    final nestedReplies = _buildNestedReplies(id, repliesByParent);
 
     return Padding(
       key: isHighlighted ? _highlightedCardKey : null,
@@ -2436,101 +2844,8 @@ Keywords=telegram;todo;tasks;
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Text(
-                          '${m['from_name'] ?? 'Unknown'}',
-                          style: TextStyle(fontWeight: FontWeight.w700, color: cs.primary, fontSize: 13.5),
-                        ),
-                        const SizedBox(width: 8),
-                        SelectableText('#$id', style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.55))),
-                        const SizedBox(width: 2),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-                          icon: Icon(Icons.copy_rounded, size: 13, color: cs.onSurface.withValues(alpha: 0.45)),
-                          onPressed: () => _copyToClipboard('#$id'),
-                          tooltip: 'Copy #$id',
-                        ),
-                        const Spacer(),
-                        ...tags.map((t) => Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(color: cs.primary.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(20)),
-                                child: Text(t, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: cs.primary)),
-                              ),
-                            )),
-                        if (_filter != NavFilter.archived) ...[
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined, size: 17, color: pinned ? cs.primary : cs.onSurface.withValues(alpha: 0.50)),
-                            onPressed: () => _togglePin(id),
-                            tooltip: 'Pin',
-                          ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(Icons.label_outline_rounded, size: 17, color: cs.onSurface.withValues(alpha: 0.50)),
-                            onPressed: () => _showTagDialog(m),
-                            tooltip: 'Tag (Bugs / Features / Changes)',
-                          ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(Icons.delete_outline_rounded, size: 17, color: cs.error.withValues(alpha: 0.85)),
-                            onPressed: () => _confirmDelete([id]),
-                            tooltip: 'Delete from Telegram',
-                          ),
-                        ],
-                      ],
-                    ),
-                    if (fwd != null)
-                      Container(
-                        margin: const EdgeInsets.only(top: 6),
-                        padding: const EdgeInsets.only(left: 10),
-                        decoration: BoxDecoration(border: Border(left: BorderSide(color: cs.primary, width: 3))),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Forwarded from ${fwd['from_name']}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: cs.primary)),
-                            _buildMediaList(
-                              List<dynamic>.from(fwd['media'] ?? []),
-                              copyText: _formatMsgCopy(id, fwd['plain_text']?.toString()),
-                              copyLabel: '#$id',
-                            ),
-                            if ((fwd['plain_text'] ?? '').toString().isNotEmpty)
-                              _buildHighlightedText(fwd['plain_text'].toString(), cs, fontSize: 13.5, height: 1.45),
-                          ],
-                        ),
-                      ),
-                    _buildMediaList(
-                      List<dynamic>.from(m['media'] ?? []),
-                      copyText: _formatMsgCopy(id, text),
-                      copyLabel: '#$id',
-                    ),
-                    if (text.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: _buildHighlightedText(text, cs),
-                      ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        ...reactions.map((r) => Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(20)),
-                                child: Text('${r['emoji']} ${r['count']}', style: const TextStyle(fontSize: 12)),
-                              ),
-                            )),
-                        const Spacer(),
-                        Text(
-                          (m['full_date'] ?? m['time'] ?? '').toString(),
-                          style: TextStyle(fontSize: 11, color: cs.onSurface.withValues(alpha: 0.55)),
-                        ),
-                      ],
-                    ),
+                    _buildMessageContent(m, isReply: false),
+                    ...nestedReplies,
                   ],
                 ),
               ),
@@ -2842,15 +3157,107 @@ Keywords=telegram;todo;tasks;
     ),
   ];
 
+  Map<int, Map<String, dynamic>> _buildMsgById() => <int, Map<String, dynamic>>{
+        for (final m in _archived)
+          if (m['id'] is int) m['id'] as int: m,
+        for (final m in _messages)
+          if (m['id'] is int) m['id'] as int: m,
+      };
+
+  DateTime? _parseDateTimeString(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final match = RegExp(r'(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?').firstMatch(trimmed);
+    if (match == null) return null;
+    return DateTime(
+      int.parse(match.group(3)!),
+      int.parse(match.group(2)!),
+      int.parse(match.group(1)!),
+      int.parse(match.group(4)!),
+      int.parse(match.group(5)!),
+      int.tryParse(match.group(6) ?? '') ?? 0,
+    );
+  }
+
+  DateTime? _parseMessageDateTime(Map<String, dynamic> m) =>
+      _parseDateTimeString((m['full_date'] ?? '').toString());
+
+  int _maxAiItemMessageId(_AiSummaryItem item) {
+    var maxId = 0;
+    for (final rawId in item.ids) {
+      final parsed = int.tryParse(rawId.replaceFirst('#', '').trim()) ?? 0;
+      if (parsed > maxId) maxId = parsed;
+    }
+    return maxId;
+  }
+
+  Map<String, dynamic>? _latestMessageForAiItem(_AiSummaryItem item, Map<int, Map<String, dynamic>> msgById) {
+    Map<String, dynamic>? latest;
+    DateTime? latestDate;
+    var latestId = -1;
+
+    for (final rawId in item.ids) {
+      final id = int.tryParse(rawId.replaceFirst('#', '').trim());
+      if (id == null) continue;
+      final m = msgById[id];
+      if (m == null) continue;
+
+      final dt = _parseMessageDateTime(m);
+      if (latest == null) {
+        latest = m;
+        latestDate = dt;
+        latestId = id;
+        continue;
+      }
+
+      if (dt != null && latestDate != null) {
+        final cmp = dt.compareTo(latestDate);
+        if (cmp > 0 || (cmp == 0 && id > latestId)) {
+          latest = m;
+          latestDate = dt;
+          latestId = id;
+        }
+      } else if (dt != null && latestDate == null) {
+        latest = m;
+        latestDate = dt;
+        latestId = id;
+      } else if (dt == null && latestDate == null && id > latestId) {
+        latest = m;
+        latestId = id;
+      }
+    }
+    return latest;
+  }
+
+  int _compareAiSummaryItems(_AiSummaryItem a, _AiSummaryItem b, Map<int, Map<String, dynamic>> msgById) {
+    final latestA = _latestMessageForAiItem(a, msgById);
+    final latestB = _latestMessageForAiItem(b, msgById);
+    final dateA = latestA != null ? _parseMessageDateTime(latestA) : null;
+    final dateB = latestB != null ? _parseMessageDateTime(latestB) : null;
+    if (dateA != null && dateB != null) {
+      final cmp = dateB.compareTo(dateA);
+      if (cmp != 0) return cmp;
+    } else if (dateB != null && dateA == null) {
+      return 1;
+    } else if (dateA != null && dateB == null) {
+      return -1;
+    }
+    return _maxAiItemMessageId(b).compareTo(_maxAiItemMessageId(a));
+  }
+
   List<_AiSummaryItem> get _filteredAiSummaryItems {
     final source = _aiSummaryTab == 'features' ? _currentAiFeatures : _currentAiBugs;
     final q = _searchQuery.trim().toLowerCase();
-    if (q.isEmpty) return source;
-    return source.where((item) {
-      return item.title.toLowerCase().contains(q) ||
-          item.summary.toLowerCase().contains(q) ||
-          item.ids.any((id) => id.toLowerCase().contains(q));
-    }).toList();
+    final filtered = q.isEmpty
+        ? source.toList()
+        : source.where((item) {
+            return item.title.toLowerCase().contains(q) ||
+                item.summary.toLowerCase().contains(q) ||
+                item.ids.any((id) => id.toLowerCase().contains(q));
+          }).toList();
+    final msgById = _buildMsgById();
+    filtered.sort((a, b) => _compareAiSummaryItems(a, b, msgById));
+    return filtered;
   }
 
   Future<void> _copyToClipboard(String text, {String? label}) async {
@@ -2893,7 +3300,10 @@ Keywords=telegram;todo;tasks;
     });
 
     final items = _filteredMessages;
-    final targetIndex = items.indexWhere((m) => m['id'] == targetId);
+    final grouped = _groupMessagesWithReplies(items);
+    final topLevelItems = grouped.topLevel;
+    final rootId = grouped.rootParentOf(targetId);
+    final targetIndex = topLevelItems.indexWhere((m) => m['id'] == rootId);
     if (targetIndex == -1) return;
 
     void convergeScroll(int attempt) {
@@ -2911,7 +3321,7 @@ Keywords=telegram;todo;tasks;
       if (!_feedScrollCtrl.hasClients || attempt > 15) return;
       final pos = _feedScrollCtrl.position;
       if (attempt == 0) {
-        final est = (targetIndex / items.length) * pos.maxScrollExtent;
+        final est = (targetIndex / topLevelItems.length) * pos.maxScrollExtent;
         _builtMinIndex = 999999;
         _builtMaxIndex = -1;
         _feedScrollCtrl.jumpTo(est.clamp(0.0, pos.maxScrollExtent));
@@ -3103,12 +3513,7 @@ ${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
   Widget _buildAiSummaryView(ColorScheme cs) {
     final items = _filteredAiSummaryItems;
     final isFeatures = _aiSummaryTab == 'features';
-    final msgById = <int, Map<String, dynamic>>{
-      for (final m in _archived)
-        if (m['id'] is int) m['id'] as int: m,
-      for (final m in _messages)
-        if (m['id'] is int) m['id'] as int: m,
-    };
+    final msgById = _buildMsgById();
 
     return Column(
       children: [
@@ -3218,6 +3623,10 @@ ${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
                   itemCount: items.length,
                   itemBuilder: (ctx, index) {
                     final item = items[index];
+                    final latestMsg = _latestMessageForAiItem(item, msgById);
+                    final dateLabel = latestMsg != null
+                        ? (latestMsg['full_date'] ?? latestMsg['time'] ?? '').toString()
+                        : '';
                     final mediaItems = <dynamic>[];
                     for (final msgIdStr in item.ids) {
                       final parsedId = int.tryParse(msgIdStr.replaceFirst('#', '').trim());
@@ -3278,60 +3687,74 @@ ${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
                                   copyLabel: item.title,
                                 ),
                               const SizedBox(height: 10),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 6,
-                                children: item.ids.map((msgId) {
-                                  return Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: (isFeatures ? cs.primary : cs.error).withValues(alpha: 0.12),
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        SelectableText(
-                                          msgId,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                            color: isFeatures ? cs.primary : cs.error,
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Expanded(
+                                    child: Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      children: item.ids.map((msgId) {
+                                        return Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: (isFeatures ? cs.primary : cs.error).withValues(alpha: 0.12),
+                                            borderRadius: BorderRadius.circular(20),
                                           ),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        InkWell(
-                                          borderRadius: BorderRadius.circular(12),
-                                          onTap: () => _copyToClipboard(msgId),
-                                          child: Padding(
-                                            padding: const EdgeInsets.all(2),
-                                            child: Icon(
-                                              Icons.copy_rounded,
-                                              size: 13,
-                                              color: (isFeatures ? cs.primary : cs.error).withValues(alpha: 0.85),
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 2),
-                                        Tooltip(
-                                          message: 'Open in All Messages',
-                                          child: InkWell(
-                                            borderRadius: BorderRadius.circular(12),
-                                            onTap: () => _jumpToOriginalMessage(msgId),
-                                            child: Padding(
-                                              padding: const EdgeInsets.all(2),
-                                              child: Icon(
-                                                Icons.arrow_forward_rounded,
-                                                size: 14,
-                                                color: (isFeatures ? cs.primary : cs.error).withValues(alpha: 0.85),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              SelectableText(
+                                                msgId,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: isFeatures ? cs.primary : cs.error,
+                                                ),
                                               ),
-                                            ),
+                                              const SizedBox(width: 4),
+                                              InkWell(
+                                                borderRadius: BorderRadius.circular(12),
+                                                onTap: () => _copyToClipboard(msgId),
+                                                child: Padding(
+                                                  padding: const EdgeInsets.all(2),
+                                                  child: Icon(
+                                                    Icons.copy_rounded,
+                                                    size: 13,
+                                                    color: (isFeatures ? cs.primary : cs.error).withValues(alpha: 0.85),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 2),
+                                              Tooltip(
+                                                message: 'Open in All Messages',
+                                                child: InkWell(
+                                                  borderRadius: BorderRadius.circular(12),
+                                                  onTap: () => _jumpToOriginalMessage(msgId),
+                                                  child: Padding(
+                                                    padding: const EdgeInsets.all(2),
+                                                    child: Icon(
+                                                      Icons.arrow_forward_rounded,
+                                                      size: 14,
+                                                      color: (isFeatures ? cs.primary : cs.error).withValues(alpha: 0.85),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                        ),
-                                      ],
+                                        );
+                                      }).toList(),
                                     ),
-                                  );
-                                }).toList(),
+                                  ),
+                                  if (dateLabel.isNotEmpty) ...[
+                                    const SizedBox(width: 12),
+                                    Text(
+                                      dateLabel,
+                                      style: TextStyle(fontSize: 11, color: cs.onSurface.withValues(alpha: 0.55)),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ],
                           ),
@@ -3344,6 +3767,44 @@ ${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
       ],
     );
   }
+}
+
+class _ReplyConnectorPainter extends CustomPainter {
+  final Color color;
+  final bool hasNextSibling;
+
+  const _ReplyConnectorPainter({
+    required this.color,
+    required this.hasNextSibling,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2.0
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+
+    const x = 10.0;
+    final joinY = math.min(34.0, size.height * 0.5 + 6.0);
+    const radius = 10.0;
+
+    final path = Path()
+      ..moveTo(x, 0)
+      ..lineTo(x, joinY - radius)
+      ..quadraticBezierTo(x, joinY, x + radius, joinY)
+      ..lineTo(size.width, joinY);
+    canvas.drawPath(path, paint);
+
+    if (hasNextSibling) {
+      canvas.drawLine(Offset(x, joinY - radius), Offset(x, size.height), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ReplyConnectorPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.hasNextSibling != hasNextSibling;
 }
 
 class _AppIconPainter extends CustomPainter {
