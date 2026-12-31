@@ -2029,7 +2029,6 @@ Keywords=telegram;todo;tasks;
                 decoration: BoxDecoration(
                   color: cs.surface,
                   borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: cs.onSurface.withValues(alpha: 0.08)),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
