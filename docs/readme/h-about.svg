@@ -1,8 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 64" width="1200" height="64">
-  <rect width="1200" height="64" rx="18" fill="#1A1D24"/>
-  <rect x="1" y="1" width="1198" height="62" rx="17" fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1.5"/>
-  <rect x="16" y="14" width="36" height="36" rx="11" fill="#1C71D8" fill-opacity="0.22"/>
-  <circle cx="34" cy="25" r="2.2" fill="#7AB3F5"/>
-  <line x1="34" y1="31" x2="34" y2="41" stroke="#7AB3F5" stroke-width="2.6" stroke-linecap="round"/>
-  <text x="68" y="40" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif" font-size="24" font-weight="700" fill="#F3F4F6">About</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 72" width="1200" height="72">
+  <rect width="1200" height="72" rx="24" fill="#171A22"/>
+  <rect x="1" y="1" width="1198" height="70" rx="23" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1.5"/>
+  <!-- Squircle Icon Badge -->
+  <rect x="16" y="14" width="44" height="44" rx="14" fill="#1C71D8"/>
+  <circle cx="38" cy="28" r="2.6" fill="#FFFFFF"/>
+  <line x1="38" y1="35" x2="38" y2="46" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+  <text x="76" y="45" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="27" font-weight="800" fill="#F8FAFC" letter-spacing="-0.8">ABOUT</text>
+  <rect x="1056" y="21" width="124" height="30" rx="15" fill="#1C71D8" fill-opacity="0.18"/>
+  <text x="1118" y="40" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#7AB3F5">Overview</text>
 </svg>

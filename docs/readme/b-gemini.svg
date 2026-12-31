@@ -1,6 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 34" width="160" height="34">
-  <rect width="160" height="34" rx="17" fill="#1F2430"/>
-  <rect x="0.75" y="0.75" width="158.5" height="32.5" rx="16.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1.5"/>
-  <path d="M22 9l2 5.5L29.5 16.5 24 18.5 22 24l-2-5.5-5.5-2 5.5-2Z" fill="#7AB3F5"/>
-  <text x="92" y="22" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="600" fill="#E5E7EB">Gemini Hydrogen</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 166 38" width="166" height="38">
+  <rect width="166" height="38" rx="12" fill="#2B2440"/>
+  <path d="M22 10l2.2 6L30 18.2l-5.8 2.2L22 26.5l-2.2-6.1-5.8-2.2 5.8-2.2Z" fill="#C4B5FD"/>
+  <text x="95" y="24" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="13.5" font-weight="700" fill="#EDE9FE">Gemini Hydrogen</text>
 </svg>
