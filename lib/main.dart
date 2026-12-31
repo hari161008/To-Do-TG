@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -236,6 +237,7 @@ class _TodoHomePageState extends State<TodoHomePage> {
   final Set<int> _selectedIds = {};
   final TextEditingController _searchCtrl = TextEditingController();
   final ScrollController _feedScrollCtrl = ScrollController();
+  final ScrollController _sidebarScrollCtrl = ScrollController();
   final GlobalKey _highlightedCardKey = GlobalKey();
   int? _highlightedMessageId;
   Timer? _highlightTimer;
@@ -537,6 +539,7 @@ Keywords=telegram;todo;tasks;
     _highlightTimer?.cancel();
     _searchCtrl.dispose();
     _feedScrollCtrl.dispose();
+    _sidebarScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -654,194 +657,231 @@ Keywords=telegram;todo;tasks;
             ? (_topicId > 0 ? 'https://t.me/$_chatName/$_topicId' : 'https://t.me/$_chatName')
             : '');
     final sourceLinkCtrl = TextEditingController(text: initialSource);
+    final settingsScrollCtrl = ScrollController();
     bool obscureKey = true;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setPage) {
             final cs = Theme.of(ctx).colorScheme;
+            final leftPane = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const _SidebarSectionLabel('Appearance'),
+                Card(
+                  child: SwitchListTile(
+                    secondary: Icon(widget.isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined),
+                    title: const Text('Dark Mode'),
+                    subtitle: const Text('Use minimal dark theme'),
+                    value: widget.isDark,
+                    onChanged: (_) {
+                      widget.onToggleTheme();
+                      setPage(() {});
+                    },
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const _SidebarSectionLabel('Storage'),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.folder_outlined),
+                    title: const Text('Data Folder'),
+                    subtitle: Text(kPaths.dataDir, maxLines: 2, overflow: TextOverflow.ellipsis),
+                    trailing: FilledButton.tonal(
+                      onPressed: () async {
+                        await _changeDataFolder();
+                        if (ctx.mounted) setPage(() {});
+                      },
+                      child: const Text('Change'),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const _SidebarSectionLabel('Danger Zone'),
+                Card(
+                  child: ListTile(
+                    leading: Icon(Icons.delete_sweep_outlined, color: cs.error),
+                    title: Text('Clear Data', style: TextStyle(color: cs.error, fontWeight: FontWeight.w600)),
+                    subtitle: const Text('Clear local chat, unlink Telegram, or uninstall'),
+                    trailing: FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: cs.error.withValues(alpha: 0.14),
+                        foregroundColor: cs.error,
+                      ),
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              await _showClearDataDialog();
+                              if (ctx.mounted) setPage(() {});
+                            },
+                      child: const Text('Clear'),
+                    ),
+                  ),
+                ),
+              ],
+            );
+
+            final rightPane = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const _SidebarSectionLabel('Telegram'),
+                Card(
+                  child: ListTile(
+                    leading: Icon(_authorized ? Icons.account_circle_outlined : Icons.login_rounded),
+                    title: Text(_authorized ? 'Connected as $_meName' : 'Not connected'),
+                    subtitle: Text(_hasSource ? 'Target: $_sourceLabel' : 'No group, channel, or topic link set'),
+                    trailing: _authorized
+                        ? FilledButton.tonal(
+                            onPressed: () async {
+                              await _confirmUnlink();
+                              if (ctx.mounted) setPage(() {});
+                            },
+                            child: const Text('Unlink'),
+                          )
+                        : FilledButton(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _showLoginDialog();
+                            },
+                            child: const Text('Connect'),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Group / Channel / Topic Link',
+                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Paste any t.me link (e.g. https://t.me/group, https://t.me/group/2717, or https://t.me/c/...).',
+                          style: TextStyle(fontSize: 12, color: cs.onSurface.withValues(alpha: 0.65)),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: sourceLinkCtrl,
+                                decoration: InputDecoration(
+                                  hintText: 'https://t.me/...',
+                                  isDense: true,
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            FilledButton(
+                              onPressed: () async {
+                                final ok = await _setTelegramSource(sourceLinkCtrl.text);
+                                if (ok && ctx.mounted) setPage(() {});
+                              },
+                              child: const Text('Save'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const _SidebarSectionLabel('AI Summary'),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Gemini API Key',
+                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Used when you click Refresh on the AI Summary page (latest Gemini chat model).',
+                          style: TextStyle(fontSize: 12, color: cs.onSurface.withValues(alpha: 0.65)),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: apiKeyCtrl,
+                                obscureText: obscureKey,
+                                decoration: InputDecoration(
+                                  hintText: 'Enter Gemini API key',
+                                  isDense: true,
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                  suffixIcon: IconButton(
+                                    icon: Icon(obscureKey ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
+                                    onPressed: () => setPage(() => obscureKey = !obscureKey),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            FilledButton(
+                              onPressed: () async {
+                                await kPaths.saveGeminiApiKey(apiKeyCtrl.text);
+                                if (ctx.mounted) setPage(() {});
+                                _toast(kPaths.geminiApiKey.isEmpty ? 'Gemini API key cleared.' : 'Gemini API key saved.');
+                              },
+                              child: const Text('Save'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            );
+
             return Scaffold(
               appBar: AppBar(
                 title: const Text('Settings'),
                 backgroundColor: cs.surfaceContainerLowest,
                 surfaceTintColor: Colors.transparent,
               ),
-              body: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 620),
-                  child: ListView(
-                    padding: const EdgeInsets.all(24),
-                    children: [
-                      const _SidebarSectionLabel('Appearance'),
-                      Card(
-                        child: SwitchListTile(
-                          secondary: Icon(widget.isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined),
-                          title: const Text('Dark Mode'),
-                          subtitle: const Text('Use minimal dark theme'),
-                          value: widget.isDark,
-                          onChanged: (_) {
-                            widget.onToggleTheme();
-                            setPage(() {});
-                          },
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      const _SidebarSectionLabel('Storage'),
-                      Card(
-                        child: ListTile(
-                          leading: const Icon(Icons.folder_outlined),
-                          title: const Text('Data Folder'),
-                          subtitle: Text(kPaths.dataDir, maxLines: 2, overflow: TextOverflow.ellipsis),
-                          trailing: FilledButton.tonal(
-                            onPressed: () async {
-                              await _changeDataFolder();
-                              if (ctx.mounted) setPage(() {});
-                            },
-                            child: const Text('Change'),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      const _SidebarSectionLabel('Telegram'),
-                      Card(
-                        child: ListTile(
-                          leading: Icon(_authorized ? Icons.account_circle_outlined : Icons.login_rounded),
-                          title: Text(_authorized ? 'Connected as $_meName' : 'Not connected'),
-                          subtitle: Text(_hasSource ? 'Target: $_sourceLabel' : 'No group, channel, or topic link set'),
-                          trailing: _authorized
-                              ? FilledButton.tonal(
-                                  onPressed: () async {
-                                    await _confirmUnlink();
-                                    if (ctx.mounted) setPage(() {});
-                                  },
-                                  child: const Text('Unlink'),
+              body: Scrollbar(
+                controller: settingsScrollCtrl,
+                interactive: true,
+                child: LayoutBuilder(
+                  builder: (ctx, constraints) {
+                    final isWide = constraints.maxWidth >= 820;
+                    return SingleChildScrollView(
+                      controller: settingsScrollCtrl,
+                      padding: const EdgeInsets.all(24),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: isWide ? 1100 : 620),
+                          child: isWide
+                              ? Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: leftPane),
+                                    const SizedBox(width: 20),
+                                    Expanded(child: rightPane),
+                                  ],
                                 )
-                              : FilledButton(
-                                  onPressed: () {
-                                    Navigator.pop(ctx);
-                                    _showLoginDialog();
-                                  },
-                                  child: const Text('Connect'),
+                              : Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    leftPane,
+                                    const SizedBox(height: 18),
+                                    rightPane,
+                                  ],
                                 ),
                         ),
                       ),
-                      const SizedBox(height: 10),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Group / Channel / Topic Link',
-                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Paste any t.me link (e.g. https://t.me/group, https://t.me/group/2717, or https://t.me/c/...).',
-                                style: TextStyle(fontSize: 12, color: cs.onSurface.withValues(alpha: 0.65)),
-                              ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: TextField(
-                                      controller: sourceLinkCtrl,
-                                      decoration: InputDecoration(
-                                        hintText: 'https://t.me/...',
-                                        isDense: true,
-                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  FilledButton(
-                                    onPressed: () async {
-                                      final ok = await _setTelegramSource(sourceLinkCtrl.text);
-                                      if (ok && ctx.mounted) setPage(() {});
-                                    },
-                                    child: const Text('Save'),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      const _SidebarSectionLabel('AI Summary'),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Gemini API Key',
-                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Used when you click Refresh on the AI Summary page (latest Gemini chat model).',
-                                style: TextStyle(fontSize: 12, color: cs.onSurface.withValues(alpha: 0.65)),
-                              ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: TextField(
-                                      controller: apiKeyCtrl,
-                                      obscureText: obscureKey,
-                                      decoration: InputDecoration(
-                                        hintText: 'Enter Gemini API key',
-                                        isDense: true,
-                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                        suffixIcon: IconButton(
-                                          icon: Icon(obscureKey ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
-                                          onPressed: () => setPage(() => obscureKey = !obscureKey),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  FilledButton(
-                                    onPressed: () async {
-                                      await kPaths.saveGeminiApiKey(apiKeyCtrl.text);
-                                      if (ctx.mounted) setPage(() {});
-                                      _toast(kPaths.geminiApiKey.isEmpty ? 'Gemini API key cleared.' : 'Gemini API key saved.');
-                                    },
-                                    child: const Text('Save'),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      const _SidebarSectionLabel('Danger Zone'),
-                      Card(
-                        child: ListTile(
-                          leading: Icon(Icons.delete_sweep_outlined, color: cs.error),
-                          title: Text('Clear Data', style: TextStyle(color: cs.error, fontWeight: FontWeight.w600)),
-                          subtitle: const Text('Clear local chat, unlink Telegram, or uninstall'),
-                          trailing: FilledButton.tonal(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: cs.error.withValues(alpha: 0.14),
-                              foregroundColor: cs.error,
-                            ),
-                            onPressed: _busy
-                                ? null
-                                : () async {
-                                    await _showClearDataDialog();
-                                    if (ctx.mounted) setPage(() {});
-                                  },
-                            child: const Text('Clear'),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
               ),
             );
@@ -851,6 +891,7 @@ Keywords=telegram;todo;tasks;
     );
     apiKeyCtrl.dispose();
     sourceLinkCtrl.dispose();
+    settingsScrollCtrl.dispose();
   }
 
   Future<Map<String, dynamic>> _runBridge(List<String> args) async {
@@ -1015,6 +1056,7 @@ Keywords=telegram;todo;tasks;
       if (res['ok'] == true) {
         final added = (res['added'] ?? 0) as int;
         final updated = (res['updated'] ?? 0) as int;
+        FileImage(File('${kPaths.dataDir}/chat_avatar.jpg')).evict();
         await _loadLocalData();
         if (added > 0 && updated > 0) {
           _toast('Synced $added new and $updated edited message(s)!');
@@ -1646,64 +1688,104 @@ Keywords=telegram;todo;tasks;
             color: cs.surfaceContainerLow,
             child: Column(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 20, 18, 14),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [cs.primary, cs.primary.withValues(alpha: 0.72)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
+                Builder(
+                  builder: (context) {
+                    final avatarFile = File('${kPaths.dataDir}/chat_avatar.jpg');
+                    final hasAvatar = avatarFile.existsSync();
+                    return ClipRect(
+                      child: Stack(
+                        children: [
+                          if (hasAvatar)
+                            Positioned.fill(
+                              child: ImageFiltered(
+                                imageFilter: ImageFilter.blur(sigmaX: 3.5, sigmaY: 3.5),
+                                child: Image.file(
+                                  avatarFile,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: 320,
+                                ),
+                              ),
+                            ),
+                          if (hasAvatar)
+                            Positioned.fill(
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: widget.isDark
+                                        ? [
+                                            Colors.black.withValues(alpha: 0.30),
+                                            cs.surfaceContainerLow.withValues(alpha: 0.65),
+                                          ]
+                                        : [
+                                            Colors.white.withValues(alpha: 0.38),
+                                            cs.surfaceContainerLow.withValues(alpha: 0.72),
+                                          ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(18, 20, 18, 14),
+                                child: Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 40,
+                                      height: 40,
+                                      child: CustomPaint(
+                                        painter: _AppIconPainter(),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(_title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15), overflow: TextOverflow.ellipsis),
+                                          Text(_sourceLabel, style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.68)), overflow: TextOverflow.ellipsis),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 14),
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: FilledButton.icon(
+                                    onPressed: _busy ? null : _refreshFromTelegram,
+                                    icon: _busy
+                                        ? SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: cs.onPrimary))
+                                        : const Icon(Icons.refresh_rounded, size: 18),
+                                    label: Text(_busy && _syncProgress.isNotEmpty ? _syncProgress : 'Refresh', overflow: TextOverflow.ellipsis),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 14),
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: FilledButton.tonalIcon(
+                                    onPressed: _authorized ? _confirmUnlink : _showLoginDialog,
+                                    icon: Icon(_authorized ? Icons.account_circle_outlined : Icons.login_rounded, size: 17),
+                                    label: Text(_authorized ? 'Connected ($_meName)' : 'Connect Telegram', overflow: TextOverflow.ellipsis),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                            ],
                           ),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(Icons.checklist_rounded, color: cs.onPrimary, size: 22),
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(_title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15), overflow: TextOverflow.ellipsis),
-                            Text(_sourceLabel, style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.55)), overflow: TextOverflow.ellipsis),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
-
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: _busy ? null : _refreshFromTelegram,
-                      icon: _busy
-                          ? SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: cs.onPrimary))
-                          : const Icon(Icons.refresh_rounded, size: 18),
-                      label: Text(_busy && _syncProgress.isNotEmpty ? _syncProgress : 'Refresh', overflow: TextOverflow.ellipsis),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.tonalIcon(
-                      onPressed: _authorized ? _confirmUnlink : _showLoginDialog,
-                      icon: Icon(_authorized ? Icons.account_circle_outlined : Icons.login_rounded, size: 17),
-                      label: Text(_authorized ? 'Connected ($_meName)' : 'Connect Telegram', overflow: TextOverflow.ellipsis),
-                    ),
-                  ),
-                ),
-
-                const SizedBox(height: 14),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Container(height: 1, color: cs.onSurface.withValues(alpha: 0.08)),
@@ -1711,9 +1793,13 @@ Keywords=telegram;todo;tasks;
                 const SizedBox(height: 10),
 
                 Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    children: [
+                  child: Scrollbar(
+                    controller: _sidebarScrollCtrl,
+                    interactive: true,
+                    child: ListView(
+                      controller: _sidebarScrollCtrl,
+                      padding: const EdgeInsets.fromLTRB(10, 4, 14, 4),
+                      children: [
                       const _SidebarSectionLabel('To-Dos'),
                       _NavTile(icon: Icons.forum_outlined, label: 'All Messages', count: _messages.length, selected: _filter == NavFilter.all, onTap: () => setState(() => _filter = NavFilter.all)),
                       _NavTile(icon: Icons.push_pin_outlined, label: 'Pinned', count: pinnedCount, selected: _filter == NavFilter.pinned, onTap: () => setState(() => _filter = NavFilter.pinned)),
@@ -1737,7 +1823,8 @@ Keywords=telegram;todo;tasks;
                       _NavTile(icon: Icons.photo_outlined, label: 'Photos', count: photoCount, selected: _filter == NavFilter.photos, onTap: () => setState(() => _filter = NavFilter.photos)),
                       _NavTile(icon: Icons.videocam_outlined, label: 'Videos', count: videoCount, selected: _filter == NavFilter.videos, onTap: () => setState(() => _filter = NavFilter.videos)),
                       _NavTile(icon: Icons.link_rounded, label: 'Links', count: null, selected: _filter == NavFilter.links, onTap: () => setState(() => _filter = NavFilter.links)),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
 
@@ -1864,15 +1951,19 @@ Keywords=telegram;todo;tasks;
                       ? _buildAiSummaryView(cs)
                       : items.isEmpty
                           ? Center(child: Text('No messages match this filter.', style: TextStyle(color: cs.onSurface.withValues(alpha: 0.6))))
-                          : ListView.builder(
+                          : Scrollbar(
                               controller: _feedScrollCtrl,
-                              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                              itemCount: items.length,
-                              itemBuilder: (ctx, index) {
-                                if (index < _builtMinIndex) _builtMinIndex = index;
-                                if (index > _builtMaxIndex) _builtMaxIndex = index;
-                                return _buildMessageCard(items[index]);
-                              },
+                              interactive: true,
+                              child: ListView.builder(
+                                controller: _feedScrollCtrl,
+                                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                                itemCount: items.length,
+                                itemBuilder: (ctx, index) {
+                                  if (index < _builtMinIndex) _builtMinIndex = index;
+                                  if (index > _builtMaxIndex) _builtMaxIndex = index;
+                                  return _buildMessageCard(items[index]);
+                                },
+                              ),
                             ),
                 ),
               ],
@@ -3052,6 +3143,40 @@ ${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
       ],
     );
   }
+}
+
+class _AppIconPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 128.0;
+    final rect = Offset.zero & size;
+    final bgPaint = Paint()
+      ..shader = const LinearGradient(
+        colors: [Color(0xFF62A0EA), Color(0xFF1C71D8)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ).createShader(rect);
+    canvas.drawRRect(RRect.fromRectAndRadius(rect, Radius.circular(30 * s)), bgPaint);
+
+    final stroke = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 8 * s
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final p = Path()
+      ..moveTo(32 * s, 44 * s)
+      ..lineTo(96 * s, 44 * s)
+      ..moveTo(32 * s, 64 * s)
+      ..lineTo(96 * s, 64 * s)
+      ..moveTo(32 * s, 84 * s)
+      ..lineTo(74 * s, 84 * s);
+    canvas.drawPath(p, stroke);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _VideoPreviewDialog extends StatefulWidget {

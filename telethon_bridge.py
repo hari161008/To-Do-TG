@@ -360,12 +360,19 @@ async def cmd_status() -> dict:
     client = await get_telethon_client()
     authorized = False
     me_name = ""
+    avatar_path = DATA_DIR / "chat_avatar.jpg"
     if client:
         try:
             authorized = await client.is_user_authorized()
             if authorized:
                 me = await client.get_me()
                 me_name = getattr(me, "first_name", "") or getattr(me, "username", "Signed In")
+                if cfg.get("chat") and not avatar_path.exists():
+                    try:
+                        entity = await client.get_entity(cfg["chat"])
+                        await client.download_profile_photo(entity, file=str(avatar_path))
+                    except Exception:
+                        pass
         finally:
             await client.disconnect()
     return {
@@ -378,6 +385,7 @@ async def cmd_status() -> dict:
         "topic_id": cfg.get("topic_id", 0),
         "source_link": cfg.get("source_link", ""),
         "has_source": bool(cfg.get("chat")),
+        "has_avatar": avatar_path.exists(),
     }
 
 
@@ -388,6 +396,9 @@ def cmd_set_source(link: str) -> dict:
     cfg["topic_id"] = topic_id
     cfg["source_link"] = clean_link
     save_json(CONFIG_FILE, cfg)
+    avatar_path = DATA_DIR / "chat_avatar.jpg"
+    if avatar_path.exists():
+        avatar_path.unlink()
     return {"ok": True, "chat": chat, "topic_id": topic_id, "source_link": clean_link}
 
 
@@ -519,6 +530,11 @@ async def cmd_refresh() -> dict:
             entity_title = getattr(entity, "title", None) or str(cfg["chat"])
             if not payload.get("title") or payload.get("title") == default_title:
                 payload["title"] = entity_title
+            avatar_path = DATA_DIR / "chat_avatar.jpg"
+            try:
+                await client.download_profile_photo(entity, file=str(avatar_path))
+            except Exception:
+                pass
             new_msgs = []
             processed = 0
             iter_kwargs = {"min_id": max_id, "reverse": True}
