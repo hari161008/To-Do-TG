@@ -182,7 +182,7 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
 
     final isDark = _themeMode == ThemeMode.dark;
     _syncTitleBarColor(
-      isDark ? darkLow : lightLow,
+      isDark ? darkLowest : lightLowest,
       isDark ? const Color(0xFFF3F3F5) : const Color(0xFF1F2328),
     );
 
