@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 156 38" width="156" height="38">
-  <rect width="156" height="38" rx="19" fill="#1E293B"/>
-  <path d="M16 15h10v6H16zm4-4h6v4h-6zm-4 10h6v4h-6z" fill="#93C5FD"/>
+  <rect width="156" height="38" rx="19" fill="#12233E"/>
+  <path d="M16 15h10v6H16zm4-4h6v4h-6zm-4 10h6v4h-6z" fill="#62A0EA"/>
   <text x="90" y="24" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="13.5" font-weight="700" fill="#E2E8F0">Telethon Sync</text>
 </svg>

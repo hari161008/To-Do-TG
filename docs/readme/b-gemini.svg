@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 166 38" width="166" height="38">
-  <rect width="166" height="38" rx="12" fill="#2B2440"/>
-  <path d="M22 10l2.2 6L30 18.2l-5.8 2.2L22 26.5l-2.2-6.1-5.8-2.2 5.8-2.2Z" fill="#C4B5FD"/>
-  <text x="95" y="24" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="13.5" font-weight="700" fill="#EDE9FE">Gemini Hydrogen</text>
+  <rect width="166" height="38" rx="12" fill="#12233E"/>
+  <path d="M22 10l2.2 6L30 18.2l-5.8 2.2L22 26.5l-2.2-6.1-5.8-2.2 5.8-2.2Z" fill="#62A0EA"/>
+  <text x="95" y="24" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="13.5" font-weight="700" fill="#E2E8F0">Gemini Hydrogen</text>
 </svg>

@@ -1,12 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 72" width="1200" height="72">
-  <rect width="1200" height="72" rx="24" fill="#171A22"/>
-  <rect x="1" y="1" width="1198" height="70" rx="23" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1.5"/>
-  <!-- Expressive Flower/Clover Badge -->
+  <rect width="1200" height="72" rx="24" fill="#12233E"/>
   <g transform="translate(38, 36)">
-    <path d="M0-22 C6-22 8-16 13-19 C18-22 22-18 19-13 C16-8 22-6 22 0 C22 6 16 8 19 13 C22 18 18 22 13 19 C8 16 6 22 0 22 C-6 22 -8 16 -13 19 C-18 22 -22 18 -19 13 C-16 8 -22 6 -22 0 C-22-6 -16-8 -19-13 C-22-18 -18-22 -13-19 C-8-16 -6-22 0-22 Z" fill="#00B4FF"/>
-    <path d="M0-10l2.2 6.8L9 0 2.2 2.8 0 10l-2.2-7.2L-9 0l6.8-3.2Z" fill="#082032"/>
+    <path d="M0-22 C6-22 8-16 13-19 C18-22 22-18 19-13 C16-8 22-6 22 0 C22 6 16 8 19 13 C22 18 18 22 13 19 C8 16 6 22 0 22 C-6 22 -8 16 -13 19 C-18 22 -22 18 -19 13 C-16 8 -22 6 -22 0 C-22-6 -16-8 -19-13 C-22-18 -18-22 -13-19 C-8-16 -6-22 0-22 Z" fill="#1C71D8"/>
+    <path d="M0-10l2.2 6.8L9 0 2.2 2.8 0 10l-2.2-7.2L-9 0l6.8-3.2Z" fill="#FFFFFF"/>
   </g>
-  <text x="76" y="45" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="27" font-weight="800" fill="#F8FAFC" letter-spacing="-0.8">FEATURES</text>
-  <rect x="1032" y="21" width="148" height="30" rx="10" fill="#00B4FF" fill-opacity="0.16"/>
-  <text x="1106" y="40" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#7DD3FC">Core Capabilities</text>
+  <text x="76" y="45" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="27" font-weight="800" fill="#FFFFFF" letter-spacing="-0.8">FEATURES</text>
+  <rect x="1032" y="21" width="148" height="30" rx="10" fill="#1C71D8"/>
+  <text x="1106" y="40" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">Core Capabilities</text>
 </svg>
