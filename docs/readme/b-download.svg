@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 38" width="192" height="38">
-  <rect width="192" height="38" rx="19" fill="#00B4FF"/>
-  <path d="M24 12v11m0 0l-4.5-4.5M24 23l4.5-4.5M16 27h16" fill="none" stroke="#082032" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="108" y="24" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="800" fill="#082032">Download AppImage</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 38" width="210" height="38">
+  <rect width="210" height="38" rx="19" fill="#00B4FF"/>
+  <path d="M26 12v11m0 0l-4.5-4.5M26 23l4.5-4.5M18 27h16" fill="none" stroke="#062033" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="118" y="24" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="800" fill="#062033">Download AppImage</text>
 </svg>
