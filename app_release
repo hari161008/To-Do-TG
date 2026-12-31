@@ -6,7 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 echo "==> Building Flutter Linux release..."
-flutter build linux --release
+flutter build linux --release --no-tree-shake-icons
 
 APPDIR="/tmp/MyTgTodoList.AppDir"
 DIST_DIR="${XDG_DOWNLOAD_DIR:-${HOME}/Downloads}/Linux Release"
@@ -45,8 +45,14 @@ cp "$APPDIR/my_tg_todo_list.desktop" "$APPDIR/usr/share/applications/my_tg_todo_
 
 cat << 'EOF' > "$APPDIR/my_tg_todo_list.svg"
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="28" fill="#3584E4"/>
-  <path d="M36 44h56M36 64h56M36 84h36" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#62A0EA"/>
+      <stop offset="100%" stop-color="#1C71D8"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#g)"/>
+  <path d="M35 46l7 7 14-14M66 46h28M35 68l7 7 14-14M66 68h28M35 90h59" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
 EOF
 cp "$APPDIR/my_tg_todo_list.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/my_tg_todo_list.svg"

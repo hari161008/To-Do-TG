@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class AppPaths {
   late final String bridgeScript;
@@ -93,8 +94,7 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
 
   @override
   Widget build(BuildContext context) {
-    // GNOME / Fedora Libadwaita inspired color schemes
-    const adwaitaBlueDark = Color(0xFF3584E4);
+    const adwaitaBlueDark = Color(0xFF62A0EA);
     const adwaitaBlueLight = Color(0xFF1C71D8);
 
     final darkTheme = ThemeData(
@@ -102,22 +102,26 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
       brightness: Brightness.dark,
       colorScheme: const ColorScheme.dark(
         primary: adwaitaBlueDark,
-        onPrimary: Colors.white,
-        surface: Color(0xFF303030),
-        onSurface: Color(0xFFFFFFFF),
-        surfaceContainerLow: Color(0xFF242424),
-        surfaceContainerLowest: Color(0xFF1E1E1E),
-        outlineVariant: Color(0xFF424242),
+        onPrimary: Color(0xFF0E1B2B),
+        surface: Color(0xFF222226),
+        onSurface: Color(0xFFF3F3F5),
+        surfaceContainerLow: Color(0xFF1B1B1F),
+        surfaceContainerLowest: Color(0xFF161618),
+        surfaceContainerHigh: Color(0xFF2C2C32),
+        outlineVariant: Colors.transparent,
         error: Color(0xFFF66151),
       ),
-      scaffoldBackgroundColor: const Color(0xFF1E1E1E),
+      scaffoldBackgroundColor: const Color(0xFF161618),
       cardTheme: CardThemeData(
-        color: const Color(0xFF303030),
+        color: const Color(0xFF222226),
         elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: Color(0xFF3F3F3F), width: 1),
-        ),
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: const Color(0xFF222226),
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
     );
 
@@ -128,20 +132,24 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
         primary: adwaitaBlueLight,
         onPrimary: Colors.white,
         surface: Color(0xFFFFFFFF),
-        onSurface: Color(0xFF2E3436),
-        surfaceContainerLow: Color(0xFFEBEBEB),
-        surfaceContainerLowest: Color(0xFFFAFAFA),
-        outlineVariant: Color(0xFFDCDCDC),
+        onSurface: Color(0xFF1F2328),
+        surfaceContainerLow: Color(0xFFECEEF2),
+        surfaceContainerLowest: Color(0xFFF4F5F7),
+        surfaceContainerHigh: Color(0xFFE5E8EE),
+        outlineVariant: Colors.transparent,
         error: Color(0xFFE01B24),
       ),
-      scaffoldBackgroundColor: const Color(0xFFFAFAFA),
+      scaffoldBackgroundColor: const Color(0xFFF4F5F7),
       cardTheme: CardThemeData(
         color: const Color(0xFFFFFFFF),
         elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: Color(0xFFE0E0E0), width: 1),
-        ),
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: const Color(0xFFFFFFFF),
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
     );
 
@@ -159,7 +167,19 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
   }
 }
 
-enum NavFilter { all, pinned, bugs, features, changes, photos, videos, links, archived }
+enum NavFilter { all, pinned, bugs, features, changes, aiSummary, photos, videos, links, archived }
+
+class _AiSummaryItem {
+  final String title;
+  final String summary;
+  final List<String> ids;
+
+  const _AiSummaryItem({
+    required this.title,
+    required this.summary,
+    required this.ids,
+  });
+}
 
 class TodoHomePage extends StatefulWidget {
   final bool isDark;
@@ -188,6 +208,7 @@ class _TodoHomePageState extends State<TodoHomePage> {
   DateTime? _refreshCooldownUntil;
   String _searchQuery = '';
   NavFilter _filter = NavFilter.all;
+  String _aiSummaryTab = 'features';
   bool _batchMode = false;
   final Set<int> _selectedIds = {};
   final TextEditingController _searchCtrl = TextEditingController();
@@ -274,8 +295,14 @@ class _TodoHomePageState extends State<TodoHomePage> {
                         final iconDir = Directory('$home/.local/share/icons/hicolor/scalable/apps');
                         await iconDir.create(recursive: true);
                         await File('${iconDir.path}/my_tg_todo_list.svg').writeAsString('''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="28" fill="#3584E4"/>
-  <path d="M36 44h56M36 64h56M36 84h36" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#62A0EA"/>
+      <stop offset="100%" stop-color="#1C71D8"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#g)"/>
+  <path d="M35 46l7 7 14-14M66 46h28M35 68l7 7 14-14M66 68h28M35 90h59" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
 ''');
 
@@ -443,23 +470,19 @@ Keywords=telegram;todo;tasks;
                 title: const Text('Settings'),
                 backgroundColor: cs.surfaceContainerLowest,
                 surfaceTintColor: Colors.transparent,
-                bottom: PreferredSize(
-                  preferredSize: const Size.fromHeight(1),
-                  child: Divider(height: 1, color: cs.outlineVariant),
-                ),
               ),
               body: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 640),
+                  constraints: const BoxConstraints(maxWidth: 620),
                   child: ListView(
                     padding: const EdgeInsets.all(24),
                     children: [
                       const _SidebarSectionLabel('Appearance'),
                       Card(
                         child: SwitchListTile(
-                          secondary: Icon(widget.isDark ? Icons.dark_mode_rounded : Icons.light_mode_rounded),
+                          secondary: Icon(widget.isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined),
                           title: const Text('Dark Mode'),
-                          subtitle: const Text('Use GNOME Adwaita dark theme'),
+                          subtitle: const Text('Use minimal dark theme'),
                           value: widget.isDark,
                           onChanged: (_) {
                             widget.onToggleTheme();
@@ -471,15 +494,15 @@ Keywords=telegram;todo;tasks;
                       const _SidebarSectionLabel('Storage'),
                       Card(
                         child: ListTile(
-                          leading: const Icon(Icons.folder_open_rounded),
+                          leading: const Icon(Icons.folder_outlined),
                           title: const Text('Data Folder'),
                           subtitle: Text(kPaths.dataDir, maxLines: 2, overflow: TextOverflow.ellipsis),
-                          trailing: OutlinedButton(
+                          trailing: FilledButton.tonal(
                             onPressed: () async {
                               await _changeDataFolder();
                               if (ctx.mounted) setPage(() {});
                             },
-                            child: const Text('Change…'),
+                            child: const Text('Change'),
                           ),
                         ),
                       ),
@@ -487,11 +510,11 @@ Keywords=telegram;todo;tasks;
                       const _SidebarSectionLabel('Telegram'),
                       Card(
                         child: ListTile(
-                          leading: Icon(_authorized ? Icons.verified_user_rounded : Icons.vpn_key_rounded),
+                          leading: Icon(_authorized ? Icons.account_circle_outlined : Icons.login_rounded),
                           title: Text(_authorized ? 'Connected as $_meName' : 'Not connected'),
                           subtitle: const Text('Telethon session for EverlastingAndroidTweak #2717'),
                           trailing: _authorized
-                              ? OutlinedButton(
+                              ? FilledButton.tonal(
                                   onPressed: () async {
                                     await _confirmUnlink();
                                     if (ctx.mounted) setPage(() {});
@@ -511,18 +534,21 @@ Keywords=telegram;todo;tasks;
                       const _SidebarSectionLabel('Danger Zone'),
                       Card(
                         child: ListTile(
-                          leading: Icon(Icons.cleaning_services_rounded, color: cs.error),
+                          leading: Icon(Icons.delete_sweep_outlined, color: cs.error),
                           title: Text('Clear Data', style: TextStyle(color: cs.error, fontWeight: FontWeight.w600)),
                           subtitle: const Text('Clear local chat, unlink Telegram, or uninstall'),
-                          trailing: OutlinedButton(
-                            style: OutlinedButton.styleFrom(foregroundColor: cs.error),
+                          trailing: FilledButton.tonal(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: cs.error.withValues(alpha: 0.14),
+                              foregroundColor: cs.error,
+                            ),
                             onPressed: _busy
                                 ? null
                                 : () async {
                                     await _showClearDataDialog();
                                     if (ctx.mounted) setPage(() {});
                                   },
-                            child: const Text('Clear…'),
+                            child: const Text('Clear'),
                           ),
                         ),
                       ),
@@ -867,19 +893,19 @@ Keywords=telegram;todo;tasks;
               CheckboxListTile(
                 value: isBug,
                 onChanged: (v) => setDlg(() => isBug = v == true),
-                secondary: const Icon(Icons.bug_report_rounded),
+                secondary: const Icon(Icons.bug_report_outlined),
                 title: const Text('Bugs'),
               ),
               CheckboxListTile(
                 value: isFeature,
                 onChanged: (v) => setDlg(() => isFeature = v == true),
-                secondary: const Icon(Icons.auto_awesome_rounded),
+                secondary: const Icon(Icons.lightbulb_outline_rounded),
                 title: const Text('Features'),
               ),
               CheckboxListTile(
                 value: isChange,
                 onChanged: (v) => setDlg(() => isChange = v == true),
-                secondary: const Icon(Icons.palette_rounded),
+                secondary: const Icon(Icons.design_services_outlined),
                 title: const Text('Changes'),
               ),
             ],
@@ -1125,28 +1151,28 @@ Keywords=telegram;todo;tasks;
     return Scaffold(
       body: Row(
         children: [
-          // ── GNOME Libadwaita Left Sidebar ──
+          // ── Minimal Borderless Sidebar ──
           Container(
-            width: 268,
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerLow,
-              border: Border(right: BorderSide(color: cs.outlineVariant, width: 1)),
-            ),
+            width: 256,
+            color: cs.surfaceContainerLow,
             child: Column(
               children: [
-                // Sidebar Header
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
+                  padding: const EdgeInsets.fromLTRB(18, 20, 18, 14),
                   child: Row(
                     children: [
                       Container(
                         width: 40,
                         height: 40,
                         decoration: BoxDecoration(
-                          color: cs.primary,
-                          borderRadius: BorderRadius.circular(10),
+                          gradient: LinearGradient(
+                            colors: [cs.primary, cs.primary.withValues(alpha: 0.72)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.circular(12),
                         ),
-                        child: const Icon(Icons.checklist_rounded, color: Colors.white),
+                        child: Icon(Icons.checklist_rounded, color: cs.onPrimary, size: 22),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -1154,7 +1180,7 @@ Keywords=telegram;todo;tasks;
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(_title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15), overflow: TextOverflow.ellipsis),
-                            Text('Topic #2717', style: TextStyle(fontSize: 12, color: cs.onSurface.withValues(alpha: 0.65))),
+                            Text('Topic #2717', style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.55))),
                           ],
                         ),
                       ),
@@ -1169,9 +1195,9 @@ Keywords=telegram;todo;tasks;
                     child: FilledButton.icon(
                       onPressed: _busy ? null : _refreshFromTelegram,
                       icon: _busy
-                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          ? SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: cs.onPrimary))
                           : const Icon(Icons.refresh_rounded, size: 18),
-                      label: Text(_busy && _syncProgress.isNotEmpty ? _syncProgress : 'Refresh from Telegram', overflow: TextOverflow.ellipsis),
+                      label: Text(_busy && _syncProgress.isNotEmpty ? _syncProgress : 'Refresh', overflow: TextOverflow.ellipsis),
                     ),
                   ),
                 ),
@@ -1180,57 +1206,64 @@ Keywords=telegram;todo;tasks;
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: SizedBox(
                     width: double.infinity,
-                    child: OutlinedButton.icon(
+                    child: FilledButton.tonalIcon(
                       onPressed: _authorized ? _confirmUnlink : _showLoginDialog,
-                      icon: Icon(_authorized ? Icons.verified_user_rounded : Icons.vpn_key_rounded, size: 17),
+                      icon: Icon(_authorized ? Icons.account_circle_outlined : Icons.login_rounded, size: 17),
                       label: Text(_authorized ? 'Connected ($_meName)' : 'Connect Telegram', overflow: TextOverflow.ellipsis),
                     ),
                   ),
                 ),
 
-                const SizedBox(height: 12),
-                Divider(height: 1, color: cs.outlineVariant),
-                const SizedBox(height: 8),
+                const SizedBox(height: 14),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Container(height: 1, color: cs.onSurface.withValues(alpha: 0.08)),
+                ),
+                const SizedBox(height: 10),
 
                 Expanded(
                   child: ListView(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     children: [
                       const _SidebarSectionLabel('To-Dos'),
-                      _NavTile(icon: Icons.inbox_rounded, label: 'All Messages', count: _messages.length, selected: _filter == NavFilter.all, onTap: () => setState(() => _filter = NavFilter.all)),
-                      _NavTile(icon: Icons.push_pin_rounded, label: 'Pinned', count: _messages.where((m) => _localMeta[m['id'].toString()]?['pinned'] == true).length, selected: _filter == NavFilter.pinned, onTap: () => setState(() => _filter = NavFilter.pinned)),
-                      _NavTile(icon: Icons.done_all_rounded, label: 'Done Archive', count: _archived.length, selected: _filter == NavFilter.archived, onTap: () => setState(() => _filter = NavFilter.archived)),
+                      _NavTile(icon: Icons.forum_outlined, label: 'All Messages', count: _messages.length, selected: _filter == NavFilter.all, onTap: () => setState(() => _filter = NavFilter.all)),
+                      _NavTile(icon: Icons.push_pin_outlined, label: 'Pinned', count: _messages.where((m) => _localMeta[m['id'].toString()]?['pinned'] == true).length, selected: _filter == NavFilter.pinned, onTap: () => setState(() => _filter = NavFilter.pinned)),
+                      _NavTile(icon: Icons.archive_outlined, label: 'Done Archive', count: _archived.length, selected: _filter == NavFilter.archived, onTap: () => setState(() => _filter = NavFilter.archived)),
 
                       Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-                        child: Divider(height: 1, color: cs.outlineVariant),
+                        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+                        child: Container(height: 1, color: cs.onSurface.withValues(alpha: 0.08)),
                       ),
                       const _SidebarSectionLabel('Categories'),
-                      _NavTile(icon: Icons.bug_report_rounded, label: 'Bugs', count: _messages.where((m) => _effectiveTags(m).contains('Bug')).length, selected: _filter == NavFilter.bugs, onTap: () => setState(() => _filter = NavFilter.bugs)),
-                      _NavTile(icon: Icons.auto_awesome_rounded, label: 'Features', count: _messages.where((m) => _effectiveTags(m).contains('Feature')).length, selected: _filter == NavFilter.features, onTap: () => setState(() => _filter = NavFilter.features)),
-                      _NavTile(icon: Icons.palette_rounded, label: 'Changes', count: _messages.where((m) => _effectiveTags(m).contains('Change')).length, selected: _filter == NavFilter.changes, onTap: () => setState(() => _filter = NavFilter.changes)),
+                      _NavTile(icon: Icons.bug_report_outlined, label: 'Bugs', count: _messages.where((m) => _effectiveTags(m).contains('Bug')).length, selected: _filter == NavFilter.bugs, onTap: () => setState(() => _filter = NavFilter.bugs)),
+                      _NavTile(icon: Icons.lightbulb_outline_rounded, label: 'Features', count: _messages.where((m) => _effectiveTags(m).contains('Feature')).length, selected: _filter == NavFilter.features, onTap: () => setState(() => _filter = NavFilter.features)),
+                      _NavTile(icon: Icons.design_services_outlined, label: 'Changes', count: _messages.where((m) => _effectiveTags(m).contains('Change')).length, selected: _filter == NavFilter.changes, onTap: () => setState(() => _filter = NavFilter.changes)),
+                      _NavTile(icon: Icons.auto_awesome_outlined, label: 'AI Summary', count: _aiFeaturesSummary.length + _aiBugsSummary.length, selected: _filter == NavFilter.aiSummary, onTap: () => setState(() => _filter = NavFilter.aiSummary)),
 
                       Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-                        child: Divider(height: 1, color: cs.outlineVariant),
+                        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+                        child: Container(height: 1, color: cs.onSurface.withValues(alpha: 0.08)),
                       ),
                       const _SidebarSectionLabel('Media & Links'),
-                      _NavTile(icon: Icons.photo_library_rounded, label: 'Photos', count: photoCount, selected: _filter == NavFilter.photos, onTap: () => setState(() => _filter = NavFilter.photos)),
-                      _NavTile(icon: Icons.videocam_rounded, label: 'Videos', count: videoCount, selected: _filter == NavFilter.videos, onTap: () => setState(() => _filter = NavFilter.videos)),
+                      _NavTile(icon: Icons.photo_outlined, label: 'Photos', count: photoCount, selected: _filter == NavFilter.photos, onTap: () => setState(() => _filter = NavFilter.photos)),
+                      _NavTile(icon: Icons.videocam_outlined, label: 'Videos', count: videoCount, selected: _filter == NavFilter.videos, onTap: () => setState(() => _filter = NavFilter.videos)),
                       _NavTile(icon: Icons.link_rounded, label: 'Links', count: null, selected: _filter == NavFilter.links, onTap: () => setState(() => _filter = NavFilter.links)),
                     ],
                   ),
                 ),
 
-                Divider(height: 1, color: cs.outlineVariant),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Container(height: 1, color: cs.onSurface.withValues(alpha: 0.08)),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Padding(
                         padding: const EdgeInsets.only(top: 2),
-                        child: Icon(Icons.sync_rounded, size: 15, color: cs.onSurface.withValues(alpha: 0.55)),
+                        child: Icon(Icons.update_rounded, size: 15, color: cs.onSurface.withValues(alpha: 0.48)),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
@@ -1240,12 +1273,12 @@ Keywords=telegram;todo;tasks;
                           children: [
                             Text(
                               'Last synced',
-                              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: cs.onSurface.withValues(alpha: 0.55)),
+                              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: cs.onSurface.withValues(alpha: 0.48)),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               _lastSync.isNotEmpty ? _lastSync : 'Not synced yet',
-                              style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.85)),
+                              style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.80)),
                               softWrap: true,
                             ),
                           ],
@@ -1262,52 +1295,66 @@ Keywords=telegram;todo;tasks;
           Expanded(
             child: Column(
               children: [
-                // GNOME HeaderBar
+                // Minimal Borderless HeaderBar
                 Container(
-                  height: 60,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  decoration: BoxDecoration(
-                    color: cs.surfaceContainerLowest,
-                    border: Border(bottom: BorderSide(color: cs.outlineVariant, width: 1)),
-                  ),
+                  height: 64,
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  color: cs.surfaceContainerLowest,
                   child: Row(
                     children: [
                       Expanded(
                         child: SizedBox(
-                          height: 38,
+                          height: 40,
                           child: TextField(
                             controller: _searchCtrl,
                             onChanged: (v) => setState(() => _searchQuery = v),
                             decoration: InputDecoration(
                               hintText: 'Search to-dos, senders, tags…',
-                              prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                              prefixIcon: Icon(Icons.search_rounded, size: 19, color: cs.onSurface.withValues(alpha: 0.55)),
                               contentPadding: EdgeInsets.zero,
                               filled: true,
                               fillColor: cs.surface,
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide(color: cs.outlineVariant)),
-                              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide(color: cs.outlineVariant)),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
+                              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
+                              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
                             ),
                           ),
                         ),
                       ),
                       const SizedBox(width: 12),
-                      Text('${items.length} items', style: TextStyle(fontSize: 12, color: cs.onSurface.withValues(alpha: 0.65))),
-                      const SizedBox(width: 12),
-                      FilterChip(
-                        selected: _batchMode,
-                        label: const Text('Select'),
-                        avatar: const Icon(Icons.checklist_rtl_rounded, size: 16),
-                        onSelected: (v) => setState(() {
-                          _batchMode = v;
-                          if (!v) _selectedIds.clear();
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: cs.surface,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          _filter == NavFilter.aiSummary
+                              ? '${_filteredAiSummaryItems.length} items'
+                              : '${items.length} items',
+                          style: TextStyle(fontSize: 12, color: cs.onSurface.withValues(alpha: 0.65)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _batchMode ? cs.primary.withValues(alpha: 0.2) : cs.surface,
+                          foregroundColor: _batchMode ? cs.primary : cs.onSurface,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        ),
+                        onPressed: () => setState(() {
+                          _batchMode = !_batchMode;
+                          if (!_batchMode) _selectedIds.clear();
                         }),
+                        icon: const Icon(Icons.check_box_outlined, size: 17),
+                        label: const Text('Select'),
                       ),
                       if (_batchMode && _selectedIds.isNotEmpty) ...[
                         const SizedBox(width: 8),
                         FilledButton.icon(
-                          style: FilledButton.styleFrom(backgroundColor: cs.error),
+                          style: FilledButton.styleFrom(backgroundColor: cs.error, foregroundColor: Colors.white),
                           onPressed: _busy ? null : () => _confirmDelete(_selectedIds.toList()),
-                          icon: const Icon(Icons.delete_rounded, size: 17),
+                          icon: const Icon(Icons.delete_outline_rounded, size: 17),
                           label: Text('Delete (${_selectedIds.length})'),
                         ),
                       ],
@@ -1315,21 +1362,24 @@ Keywords=telegram;todo;tasks;
                       IconButton(
                         onPressed: _openSettingsPage,
                         tooltip: 'Settings',
-                        icon: const Icon(Icons.settings_rounded),
+                        style: IconButton.styleFrom(backgroundColor: cs.surface),
+                        icon: const Icon(Icons.settings_outlined, size: 20),
                       ),
                     ],
                   ),
                 ),
 
-                // Message Cards Feed
+                // Message Cards Feed or AI Summary View
                 Expanded(
-                  child: items.isEmpty
-                      ? Center(child: Text('No messages match this filter.', style: TextStyle(color: cs.onSurface.withValues(alpha: 0.6))))
-                      : ListView.builder(
-                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                          itemCount: items.length,
-                          itemBuilder: (ctx, index) => _buildMessageCard(items[index]),
-                        ),
+                  child: _filter == NavFilter.aiSummary
+                      ? _buildAiSummaryView(cs)
+                      : items.isEmpty
+                          ? Center(child: Text('No messages match this filter.', style: TextStyle(color: cs.onSurface.withValues(alpha: 0.6))))
+                          : ListView.builder(
+                              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                              itemCount: items.length,
+                              itemBuilder: (ctx, index) => _buildMessageCard(items[index]),
+                            ),
                 ),
               ],
             ),
@@ -1530,14 +1580,14 @@ Keywords=telegram;todo;tasks;
             ),
           Expanded(
             child: Card(
-              shape: (pinned || isDualMatch)
-                  ? RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(color: pinned ? cs.primary : cs.error.withValues(alpha: 0.7), width: 1.5),
+              color: (pinned || isDualMatch)
+                  ? Color.alphaBlend(
+                      (pinned ? cs.primary : cs.error).withValues(alpha: 0.08),
+                      cs.surface,
                     )
-                  : null,
+                  : cs.surface,
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1548,7 +1598,16 @@ Keywords=telegram;todo;tasks;
                           style: TextStyle(fontWeight: FontWeight.w700, color: cs.primary, fontSize: 13.5),
                         ),
                         const SizedBox(width: 8),
-                        Text('#$id', style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.55))),
+                        SelectableText('#$id', style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.55))),
+                        const SizedBox(width: 2),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                          icon: Icon(Icons.copy_rounded, size: 13, color: cs.onSurface.withValues(alpha: 0.45)),
+                          onPressed: () => _copyToClipboard('#$id'),
+                          tooltip: 'Copy #$id',
+                        ),
                         const Spacer(),
                         ...tags.map((t) => Padding(
                               padding: const EdgeInsets.only(right: 6),
@@ -1561,21 +1620,21 @@ Keywords=telegram;todo;tasks;
                         if (_filter != NavFilter.archived) ...[
                           IconButton(
                             visualDensity: VisualDensity.compact,
-                            icon: Icon(Icons.push_pin_rounded, size: 17, color: pinned ? cs.primary : cs.onSurface.withValues(alpha: 0.55)),
+                            icon: Icon(pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined, size: 17, color: pinned ? cs.primary : cs.onSurface.withValues(alpha: 0.50)),
                             onPressed: () => _togglePin(id),
                             tooltip: 'Pin',
                           ),
                           IconButton(
                             visualDensity: VisualDensity.compact,
-                            icon: Icon(Icons.label_outline_rounded, size: 17, color: cs.onSurface.withValues(alpha: 0.55)),
+                            icon: Icon(Icons.label_outline_rounded, size: 17, color: cs.onSurface.withValues(alpha: 0.50)),
                             onPressed: () => _showTagDialog(m),
                             tooltip: 'Tag (Bugs / Features / Changes)',
                           ),
                           IconButton(
                             visualDensity: VisualDensity.compact,
-                            icon: Icon(Icons.delete_outline_rounded, size: 17, color: cs.error),
+                            icon: Icon(Icons.delete_outline_rounded, size: 17, color: cs.error.withValues(alpha: 0.85)),
                             onPressed: () => _confirmDelete([id]),
-                            tooltip: 'Mark Done & Delete from Telegram',
+                            tooltip: 'Delete from Telegram',
                           ),
                         ],
                       ],
@@ -1625,6 +1684,544 @@ Keywords=telegram;todo;tasks;
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  static const List<_AiSummaryItem> _aiFeaturesSummary = [
+    _AiSummaryItem(
+      title: 'Auto Redial & Call Screen Controls',
+      summary: 'Show an Auto Redial popup when a call is unanswered or hung up (when enabled in settings), plus a dedicated Auto Redial button on the call screen.',
+      ids: ['#4100', '#6581'],
+    ),
+    _AiSummaryItem(
+      title: 'Call Recording Logs in Contact Info & Share Button',
+      summary: 'Display call recording logs in Contact Info below Social (matching Recent Activity & recording log container design) that open the player on tap, plus a Share button above the info container in the player.',
+      ids: ['#5151'],
+    ),
+    _AiSummaryItem(
+      title: 'Multi-Account Contact Save & Copy',
+      summary: 'Allow saving a contact to multiple Gmail/account sources at once via checkboxes, and copying a contact to other Gmail/sources in addition to moving.',
+      ids: ['#5423'],
+    ),
+    _AiSummaryItem(
+      title: 'SMS-Based Find My Device',
+      summary: 'Trigger DND, callback, fake power-off/screen-off, SMS location sharing, or ring command via SMS (referencing de.nulide.findmydevice).',
+      ids: ['#5463'],
+    ),
+    _AiSummaryItem(
+      title: 'Flash Response',
+      summary: 'Add Flash Response with blink and steady modes plus brightness adjustments on supported devices (using Flash Dim source code).',
+      ids: ['#5782'],
+    ),
+    _AiSummaryItem(
+      title: 'Fake Call ("Phone About to Explode" & Audio)',
+      summary: 'Add a "Your phone is about to explode" fake call preset (Call 100, 911, power off, use Shizuku to fix) and add audio support to fake calls.',
+      ids: ['#5928', '#11031'],
+    ),
+    _AiSummaryItem(
+      title: 'Auto-Dismiss "Recording Saved" Notification',
+      summary: 'Automatically dismiss the "Recording saved" notification after 30s or 1 min if the user does not interact with it.',
+      ids: ['#6699'],
+    ),
+    _AiSummaryItem(
+      title: 'Contact PFP Call Background & Wallpaper Opacity/Blur',
+      summary: 'Use the contact profile picture (PFP) as the incoming/in-call background (with fallback), add customizable call backgrounds, wallpaper opacity control, and customizable blur.',
+      ids: ['#7822', '#9687', '#14557', '#14733'],
+    ),
+    _AiSummaryItem(
+      title: 'Rich Notes (Attachments, Markdown, Numbered Lists, Fullscreen)',
+      summary: 'Attach files, photos, and videos in Notes; support Markdown and numbered lists; add a fullscreen expand button in ongoing call notes & floating popup; add call reminders integrated with Ringtone Manager.',
+      ids: ['#8986', '#11604', '#11607'],
+    ),
+    _AiSummaryItem(
+      title: 'Animated App Icons & Variants (Ever Dialer & Ever SMS)',
+      summary: 'Add animated, useful app icons with multiple variants for both Ever Dialer and Ever SMS.',
+      ids: ['#9701', '#13339'],
+    ),
+    _AiSummaryItem(
+      title: 'Call Answer Bubble vs. Fullscreen Behavior',
+      summary: 'Keep calls answered from a notification in fullscreen instead of shrinking to a bubble when entered via notification.',
+      ids: ['#10144'],
+    ),
+    _AiSummaryItem(
+      title: 'Docs, Updater, PC Call Screens & Silent Incoming Notification',
+      summary: 'Update README & About HTML with mobile links; add a dismissible feature banner in mobile Settings; add a custom-install-script updater; add incoming/ongoing call screens to PC; support silent mode for incoming call notifications.',
+      ids: ['#10192'],
+    ),
+    _AiSummaryItem(
+      title: 'Whisper Mobile Offline Transcription & Transliteration',
+      summary: 'Enhance whisper-mobile (Compose / M3 / Whisper.cpp): import MP3/M4A/WAV, multilingual transcription (Tamil, Hindi, English), AI Model Manager in app-private storage, and offline Roman transliteration for Tamil & Hindi.',
+      ids: ['#10576'],
+    ),
+    _AiSummaryItem(
+      title: 'Pill Nav Bar Height, Floating Cards & Material Expressive UI',
+      summary: 'Option to increase pill nav bar height; place flat buttons inside a rounded semi-transparent floating card; add Material Expressive UI; add vertical pill bar scroll transition animations.',
+      ids: ['#11042', '#13666', '#13942', '#15248'],
+    ),
+    _AiSummaryItem(
+      title: 'Customizable In-Call Menu & Speaker Placement',
+      summary: 'Make the in-call menu customizable so users can place Speaker in place of Notes or reorder actions.',
+      ids: ['#11315', '#11316'],
+    ),
+    _AiSummaryItem(
+      title: 'VIP / Favorite Contacts Bypass Silent & DND',
+      summary: 'Allow calls from designated VIP or Favorite contacts to bypass Silent and Do Not Disturb (DND) modes.',
+      ids: ['#11659'],
+    ),
+    _AiSummaryItem(
+      title: 'SMS Filtering, SIM Labels, Collapsed Popups & Localization',
+      summary: 'Generic keyword-based transactions & spam detection; regex SMS blocking; SIM label in messages; optional auto-delete for recordings <5s; collapsed SMS popups for OTP privacy; faster screen animations; second dialpad language; Russian localization.',
+      ids: ['#11663', '#11672'],
+    ),
+    _AiSummaryItem(
+      title: 'Rename/Export Recordings, SQLite Index & Contact Recorded Calls',
+      summary: 'Rename call recordings; export/save in-app recordings to device storage; add local SQLite/Room indexing & caching for 21,000+ recordings; show a "Recorded calls" section on contact details pulled straight from the folder.',
+      ids: ['#11792', '#15066', '#15113', '#15238'],
+    ),
+    _AiSummaryItem(
+      title: 'SMS Notification Topics, Custom Backgrounds & Settings Styling',
+      summary: 'Add SMS notification topics; more custom backgrounds across the app; pure white/black settings back-button & heading pills with shadows; larger contact name & phone number in SMS and call recorder logs.',
+      ids: ['#12731', '#12757', '#12776', '#14840'],
+    ),
+    _AiSummaryItem(
+      title: 'Answer Styles & Drawing-Based Answer/Decline',
+      summary: 'Add new call answer styles including drawing-based answer and decline gestures.',
+      ids: ['#13076', '#14127'],
+    ),
+    _AiSummaryItem(
+      title: 'Ever Notif Shade (Forked from Spectra)',
+      summary: 'Fork Spectra into "Ever Notif Shade" with System UI Tuner app list, lockscreen support, Android widgets, volume styles, and power menu.',
+      ids: ['#13098'],
+    ),
+    _AiSummaryItem(
+      title: 'SMS Emoji Reactions, Media, Bubble Styles & Floating Close',
+      summary: 'Integrate emoji reactions and file/picture/audio sending (Quik SMS); voicemail integration (AukDialer); chat bubble style picker; quick close/drag-to-X for SMS floating bubble; resend button for failed SMS.',
+      ids: ['#13336', '#13339', '#13403', '#13857'],
+    ),
+    _AiSummaryItem(
+      title: 'Simplified Transaction, OTP & Notification Organizer',
+      summary: 'Simplified transaction notifications (amount, bank, merchant) and easy-to-read OTP notifications with direct WhatsApp share (referencing SMS Organizer / ClearSMS).',
+      ids: ['#14082', '#14083', '#14084', '#14851'],
+    ),
+    _AiSummaryItem(
+      title: 'Automatic Audio Routing to Answered Device (Bluetooth / Car)',
+      summary: 'Route call audio automatically to whichever device answered the call (Bluetooth headset or Android Auto car unit vs. phone).',
+      ids: ['#14014', '#14015', '#14016', '#14021'],
+    ),
+    _AiSummaryItem(
+      title: 'Letter-Based Contact Avatar Colors & Styles',
+      summary: 'Assign distinct avatar colors based on the first letter of the contact name, with Vivid / Muted / Single / Tonal / Dynamic / Gradient style toggles.',
+      ids: ['#14407'],
+    ),
+    _AiSummaryItem(
+      title: 'Roundness & Icon Shape Adaptation for Popups & Floating Menu',
+      summary: 'Adapt missed call and ongoing call popup UI to app roundness settings, and apply icon shape/size settings to the floating menu.',
+      ids: ['#14390', '#14416'],
+    ),
+    _AiSummaryItem(
+      title: 'Auto Backup UI & Play Store Haptics Test',
+      summary: 'Update Auto Backup UI and prepare test version update for Ever Haptics Play Store public release.',
+      ids: ['#14622', '#14776'],
+    ),
+    _AiSummaryItem(
+      title: 'A–Z Linear Navigation & Golden Ratio Results',
+      summary: 'Linear finger motion A–Z navigation that highlights matching numbers/names, blurs others, and displays results in golden-ratio style.',
+      ids: ['#15302'],
+    ),
+    _AiSummaryItem(
+      title: 'Global Alerts Text',
+      summary: 'Implement consistent alerts text across all apps.',
+      ids: ['#3366'],
+    ),
+  ];
+
+  static const List<_AiSummaryItem> _aiBugsSummary = [
+    _AiSummaryItem(
+      title: 'Outgoing Call Silent / No Audio After First Call',
+      summary: 'Outgoing calls connect with no two-way audio; incoming calls work fine. Swiping EverDialer from Recents fixes the first outgoing call, then subsequent outgoing calls have no audio again.',
+      ids: ['#13791', '#14990', '#15032'],
+    ),
+    _AiSummaryItem(
+      title: 'Wireless Headset Speaker Stays On',
+      summary: 'When connected to a wireless headset, the phone speaker fails to turn off.',
+      ids: ['#7784'],
+    ),
+    _AiSummaryItem(
+      title: 'Android Auto Sound Routed to Phone Instead of Car',
+      summary: 'Answering a call via Android Auto routes audio to the phone instead of the car, forcing manual switching while driving.',
+      ids: ['#14015'],
+    ),
+    _AiSummaryItem(
+      title: 'White / Blank Screen After Call Ends',
+      summary: 'After every call ends, the screen turns completely white for a few seconds before returning to the previous screen.',
+      ids: ['#9585'],
+    ),
+    _AiSummaryItem(
+      title: 'Extra Beep/Buzz Before Ringtone on Incoming Call',
+      summary: 'Ever Dialer plays 1–2 short beep/buzz sounds before the user selected default ringtone starts.',
+      ids: ['#9586'],
+    ),
+    _AiSummaryItem(
+      title: 'Lag Returning from ECR & 10s Post-Call Lag',
+      summary: 'Slight lag when navigating back from ECR to Settings, and app becomes laggy for ~10 seconds after a call ends.',
+      ids: ['#7565', '#14427'],
+    ),
+    _AiSummaryItem(
+      title: 'Slow Initial Launch & Delayed Call Screen',
+      summary: 'Slow startup on initial opening, delayed display of incoming/outgoing call screens, and missing settings options on Android 10.',
+      ids: ['#15148'],
+    ),
+    _AiSummaryItem(
+      title: 'Crash When Deleting a Conversation',
+      summary: 'App crashes or returns to home screen when deleting an SMS conversation.',
+      ids: ['#9429'],
+    ),
+    _AiSummaryItem(
+      title: 'Crash on Ring Haptics Settings',
+      summary: 'Any settings related to Ring Haptics cause the app to crash.',
+      ids: ['#11413'],
+    ),
+    _AiSummaryItem(
+      title: 'Speaker Action Button Freezes UI',
+      summary: 'Tapping the speaker action button causes the button to freeze/get stuck and makes the UI unresponsive briefly.',
+      ids: ['#11840'],
+    ),
+    _AiSummaryItem(
+      title: 'SMS Notification Not Cleared After Opening',
+      summary: 'SMS notifications remain in the shade even after the message is opened.',
+      ids: ['#11079'],
+    ),
+    _AiSummaryItem(
+      title: 'Missed Call Notifications Missing & Stuck Launcher Badge',
+      summary: 'Missed call notifications not arriving (#11341), and launcher badge shows 2 stuck missed calls even when there are zero missed calls (#14761).',
+      ids: ['#11341', '#14761'],
+    ),
+    _AiSummaryItem(
+      title: 'Missed Call Popup Shows When Toggle Is Off & Wrong Colors',
+      summary: 'Missed call popup still appears even when disabled in settings (#15331), and popup colors need fixing (#14390).',
+      ids: ['#14390', '#15331'],
+    ),
+    _AiSummaryItem(
+      title: 'SMS Privacy Leak on Lock Screen',
+      summary: 'Full SMS content is visible on the lock screen with no setting to hide it.',
+      ids: ['#13339'],
+    ),
+    _AiSummaryItem(
+      title: 'Auto Redial & Fake Call Bugs',
+      summary: 'Auto redial malfunctions (#10123, #14337) and fake call has bugs (#11031).',
+      ids: ['#10123', '#11031', '#14337'],
+    ),
+    _AiSummaryItem(
+      title: 'SMS Chat Appearance Wallpaper Broken',
+      summary: 'Wallpaper option in SMS chat appearance settings does not work properly.',
+      ids: ['#12731'],
+    ),
+    _AiSummaryItem(
+      title: 'Random Icon Shapes Not Applying in Settings',
+      summary: 'Random shapes for icons in settings are not applying properly.',
+      ids: ['#14055'],
+    ),
+    _AiSummaryItem(
+      title: 'Wasted Space Under Reduced Contact Avatar',
+      summary: 'Reducing contact avatar size leaves empty wasted space instead of shifting content up.',
+      ids: ['#11201'],
+    ),
+    _AiSummaryItem(
+      title: 'Confusing Call / Back-to-Call Icon Colors',
+      summary: 'Call icon appears red instead of blue (#9687), and the "back to call" icon during outgoing calls looks too similar to the hangup icon (#9688).',
+      ids: ['#9687', '#9688'],
+    ),
+    _AiSummaryItem(
+      title: 'Arabic RTL Dialpad & Reversed Pull Direction',
+      summary: 'In-call dialpad not reversed for Arabic (#13176), reversed sentences (#13196, #13231), and pull buttons moving in the opposite direction (#13225, #13232).',
+      ids: ['#13176', '#13196', '#13225', '#13231', '#13232'],
+    ),
+    _AiSummaryItem(
+      title: 'T9 Search Limited to 3 Contacts',
+      summary: 'T9 search only displays the first 3 matching contacts instead of all matches.',
+      ids: ['#14010'],
+    ),
+    _AiSummaryItem(
+      title: 'Voicemail Bug (Reference AukDialer 0.9.5-alpha)',
+      summary: 'Voicemail handling bug needing fix per AukDialer 0.9.5-alpha.',
+      ids: ['#13717'],
+    ),
+    _AiSummaryItem(
+      title: '"Recording Saved" Notification Click Broken & Wrong Filename',
+      summary: 'Clicking the "Recording saved" notification does nothing in latest beta, and incoming call recording filename issue persists.',
+      ids: ['#14598'],
+    ),
+    _AiSummaryItem(
+      title: '"Record Only When Call Answered" Toggle Broken',
+      summary: 'The "Record only when call answered" toggle no longer works.',
+      ids: ['#15071'],
+    ),
+    _AiSummaryItem(
+      title: 'Fingerprint Prompt Asked on Exit of Call Recordings',
+      summary: 'Fingerprint lock asks for authentication both on entry and on exit; should only prompt on entry.',
+      ids: ['#14811'],
+    ),
+    _AiSummaryItem(
+      title: 'Slow Loading & Incomplete Search for 21,000+ Recordings',
+      summary: 'On-demand folder scanning slows down large recording archives and returns incomplete search results (e.g., 4–5 out of 27).',
+      ids: ['#15066', '#15238'],
+    ),
+    _AiSummaryItem(
+      title: 'Stranger Mode Enabled by Default',
+      summary: 'Stranger mode is enabled by default even when the user never turned it on.',
+      ids: ['#14701'],
+    ),
+  ];
+
+  List<_AiSummaryItem> get _filteredAiSummaryItems {
+    final source = _aiSummaryTab == 'features' ? _aiFeaturesSummary : _aiBugsSummary;
+    final q = _searchQuery.trim().toLowerCase();
+    if (q.isEmpty) return source;
+    return source.where((item) {
+      return item.title.toLowerCase().contains(q) ||
+          item.summary.toLowerCase().contains(q) ||
+          item.ids.any((id) => id.toLowerCase().contains(q));
+    }).toList();
+  }
+
+  Future<void> _copyToClipboard(String text, {String? label}) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Copied ${label ?? text}'),
+        duration: const Duration(milliseconds: 1400),
+      ),
+    );
+  }
+
+  Future<void> _openAiSummaryHtml() async {
+    final candidates = [
+      '${kPaths.dataDir}/ai_summary.html',
+      '${Directory.current.path}/data/ai_summary.html',
+    ];
+    for (final path in candidates) {
+      if (File(path).existsSync()) {
+        await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
+        return;
+      }
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('ai_summary.html not found in data folder.')),
+    );
+  }
+
+  Widget _buildAiSummaryView(ColorScheme cs) {
+    final items = _filteredAiSummaryItems;
+    final isFeatures = _aiSummaryTab == 'features';
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: cs.surface,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: cs.onSurface.withValues(alpha: 0.08)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _AiPillButton(
+                      label: 'Features',
+                      count: _aiFeaturesSummary.length,
+                      selected: isFeatures,
+                      activeColor: cs.primary,
+                      onTap: () => setState(() => _aiSummaryTab = 'features'),
+                    ),
+                    const SizedBox(width: 4),
+                    _AiPillButton(
+                      label: 'Bugs',
+                      count: _aiBugsSummary.length,
+                      selected: !isFeatures,
+                      activeColor: cs.error,
+                      onTap: () => setState(() => _aiSummaryTab = 'bugs'),
+                    ),
+                  ],
+                ),
+              ),
+              const Spacer(),
+              FilledButton.tonalIcon(
+                onPressed: _openAiSummaryHtml,
+                icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                label: const Text('Open HTML'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: items.isEmpty
+              ? Center(
+                  child: Text(
+                    'No matching summary items.',
+                    style: TextStyle(color: cs.onSurface.withValues(alpha: 0.6)),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                  itemCount: items.length,
+                  itemBuilder: (ctx, index) {
+                    final item = items[index];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Card(
+                        color: cs.surface,
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: SelectableText(
+                                      item.title,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14.5,
+                                        color: isFeatures ? cs.primary : cs.error,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    icon: Icon(Icons.copy_rounded, size: 16, color: cs.onSurface.withValues(alpha: 0.6)),
+                                    tooltip: 'Copy summary',
+                                    onPressed: () => _copyToClipboard(
+                                      '${item.title} (${item.ids.join(', ')})\n${item.summary}',
+                                      label: item.title,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              SelectableText(
+                                item.summary,
+                                style: TextStyle(fontSize: 13.5, height: 1.5, color: cs.onSurface.withValues(alpha: 0.9)),
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: item.ids.map((msgId) {
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: (isFeatures ? cs.primary : cs.error).withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        SelectableText(
+                                          msgId,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: isFeatures ? cs.primary : cs.error,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        InkWell(
+                                          borderRadius: BorderRadius.circular(12),
+                                          onTap: () => _copyToClipboard(msgId),
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(2),
+                                            child: Icon(
+                                              Icons.copy_rounded,
+                                              size: 13,
+                                              color: (isFeatures ? cs.primary : cs.error).withValues(alpha: 0.85),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AiPillButton extends StatelessWidget {
+  final String label;
+  final int count;
+  final bool selected;
+  final Color activeColor;
+  final VoidCallback onTap;
+
+  const _AiPillButton({
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.activeColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: selected ? activeColor.withValues(alpha: 0.18) : Colors.transparent,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? activeColor : cs.onSurface.withValues(alpha: 0.65),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                decoration: BoxDecoration(
+                  color: (selected ? activeColor : cs.onSurface).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? activeColor : cs.onSurface.withValues(alpha: 0.7),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
