@@ -289,6 +289,10 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
       themeMode: _themeMode,
       theme: lightTheme,
       darkTheme: darkTheme,
+      builder: (context, child) => ClipRRect(
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(12)),
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: TodoHomePage(
         isDark: _themeMode == ThemeMode.dark,
         onToggleTheme: _toggleTheme,

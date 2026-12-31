@@ -62,6 +62,8 @@ static void clipboard_method_call_cb(FlMethodChannel* channel,
       const gchar* bg = fl_value_get_string(bg_val);
       const gchar* fg = fl_value_get_string(fg_val);
       g_autofree gchar* css = g_strdup_printf(
+          "window.background { background-color: transparent; } "
+          "window.csd decoration { border-radius: 12px; } "
           "headerbar { background-color: %s; background-image: none; color: %s; "
           "border-bottom: none; box-shadow: none; } "
           "headerbar .title, headerbar button, headerbar label { color: %s; }",
@@ -143,6 +145,12 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
+  GdkScreen* rgba_screen = gtk_window_get_screen(window);
+  GdkVisual* rgba_visual = gdk_screen_get_rgba_visual(rgba_screen);
+  if (rgba_visual != nullptr && gdk_screen_is_composited(rgba_screen)) {
+    gtk_widget_set_visual(GTK_WIDGET(window), rgba_visual);
+  }
+
   // Use a header bar when running in GNOME as this is the common style used
   // by applications and is the setup most users will be using (e.g. Ubuntu
   // desktop).
@@ -186,9 +194,8 @@ static void my_application_activate(GApplication* application) {
 
   FlView* view = fl_view_new(project);
   GdkRGBA background_color;
-  // Background defaults to black, override it here if necessary, e.g. #00000000
-  // for transparent.
-  gdk_rgba_parse(&background_color, "#000000");
+  // Transparent background so bottom window corners can be rounded cleanly.
+  gdk_rgba_parse(&background_color, "#00000000");
   fl_view_set_background_color(view, &background_color);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
