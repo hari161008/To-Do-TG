@@ -1247,15 +1247,17 @@ Keywords=telegram;todo;tasks;
       if (res['ok'] == true) {
         final added = (res['added'] ?? 0) as int;
         final updated = (res['updated'] ?? 0) as int;
+        final deleted = (res['deleted'] ?? 0) as int;
         FileImage(File('${kPaths.dataDir}/chat_avatar.jpg')).evict();
         await _loadLocalData();
         await _refreshPfpThemeColor();
-        if (added > 0 && updated > 0) {
-          _toast('Synced $added new and $updated edited message(s)!');
-        } else if (added > 0) {
-          _toast('Synced $added new message(s)!');
-        } else if (updated > 0) {
-          _toast('Updated $updated edited message(s)!');
+        final parts = <String>[
+          if (added > 0) '$added new',
+          if (updated > 0) '$updated edited',
+          if (deleted > 0) '$deleted deleted',
+        ];
+        if (parts.isNotEmpty) {
+          _toast('Synced: ${parts.join(', ')} message(s)!');
         } else {
           _toast('Already up to date.');
         }
@@ -2340,6 +2342,56 @@ Keywords=telegram;todo;tasks;
     }
   }
 
+  final Map<String, Future<String?>> _videoThumbFutures = {};
+
+  Future<String?> _resolveVideoThumb(String videoPath, String existingThumb) {
+    if (existingThumb.isNotEmpty && File(existingThumb).existsSync()) {
+      return Future.value(existingThumb);
+    }
+    if (videoPath.isEmpty || !File(videoPath).existsSync()) {
+      return Future.value(null);
+    }
+    return _videoThumbFutures.putIfAbsent(videoPath, () async {
+      final thumbDir = Directory('${kPaths.dataDir}/media/video_thumbs');
+      await thumbDir.create(recursive: true);
+      final safeName = videoPath.split('/').last.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final thumbFile = File('${thumbDir.path}/$safeName.jpg');
+      if (await thumbFile.exists() && await thumbFile.length() > 0) {
+        return thumbFile.path;
+      }
+      try {
+        var res = await Process.run('ffmpeg', [
+          '-y',
+          '-ss',
+          '00:00:00.5',
+          '-i',
+          videoPath,
+          '-frames:v',
+          '1',
+          '-vf',
+          'scale=640:-2',
+          thumbFile.path,
+        ]);
+        if (res.exitCode != 0 || !await thumbFile.exists() || await thumbFile.length() == 0) {
+          res = await Process.run('ffmpeg', [
+            '-y',
+            '-i',
+            videoPath,
+            '-frames:v',
+            '1',
+            '-vf',
+            'scale=640:-2',
+            thumbFile.path,
+          ]);
+        }
+        if (await thumbFile.exists() && await thumbFile.length() > 0) {
+          return thumbFile.path;
+        }
+      } catch (_) {}
+      return null;
+    });
+  }
+
   Widget _buildMediaList(List<dynamic> mediaList, {String? copyText, String? copyLabel}) {
     if (mediaList.isEmpty) return const SizedBox.shrink();
     return Padding(
@@ -2393,62 +2445,95 @@ Keywords=telegram;todo;tasks;
             final path = (item['path'] ?? '').toString();
             final thumb = (item['thumb'] ?? '').toString();
             final dur = (item['duration'] ?? '').toString();
-            return InkWell(
-              onTap: path.isNotEmpty
-                  ? () => _openVideoPreview(path, copyText: copyText, copyLabel: copyLabel)
-                  : null,
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (thumb.isNotEmpty && File(thumb).existsSync())
-                      Stack(
+            final hasExistingThumb = thumb.isNotEmpty && File(thumb).existsSync();
+
+            Widget buildVideoThumbCard(String? resolvedThumb) {
+              return Stack(
+                children: [
+                  GestureDetector(
+                    onTap: path.isNotEmpty
+                        ? () => _openVideoPreview(path, copyText: copyText, copyLabel: copyLabel)
+                        : null,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Stack(
                         alignment: Alignment.center,
                         children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: Image.file(File(thumb), width: 72, height: 72, fit: BoxFit.cover, cacheWidth: 144, cacheHeight: 144),
-                          ),
+                          if (resolvedThumb != null && File(resolvedThumb).existsSync())
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 280, maxWidth: 420),
+                              child: Image.file(
+                                File(resolvedThumb),
+                                fit: BoxFit.contain,
+                                cacheWidth: 640,
+                              ),
+                            )
+                          else
+                            Container(
+                              width: 240,
+                              height: 150,
+                              color: Colors.black.withValues(alpha: 0.78),
+                              alignment: Alignment.center,
+                              child: const Icon(Icons.videocam_rounded, size: 40, color: Colors.white38),
+                            ),
                           Container(
-                            padding: const EdgeInsets.all(4),
+                            padding: const EdgeInsets.all(10),
                             decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.55),
+                              color: Colors.black.withValues(alpha: 0.58),
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(Icons.play_arrow_rounded, size: 22, color: Colors.white),
+                            child: const Icon(Icons.play_arrow_rounded, size: 28, color: Colors.white),
                           ),
+                          if (dur.isNotEmpty)
+                            Positioned(
+                              left: 8,
+                              bottom: 8,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.72),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  dur,
+                                  style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ),
                         ],
-                      )
-                    else
-                      const Icon(Icons.play_circle_fill_rounded, size: 42),
-                    const SizedBox(width: 12),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Video Attachment', style: TextStyle(fontWeight: FontWeight.w600)),
-                        if (dur.isNotEmpty) Text('Duration: $dur', style: const TextStyle(fontSize: 12)),
-                        const SizedBox(height: 4),
-                        Text('Click to preview', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.primary)),
-                      ],
-                    ),
-                    if (path.isNotEmpty) ...[
-                      const SizedBox(width: 8),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Copy video',
-                        onPressed: () => _copyFileToClipboard(path, label: 'Video'),
-                        icon: Icon(Icons.copy_rounded, size: 16, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.65)),
                       ),
-                    ],
-                  ],
-                ),
-              ),
+                    ),
+                  ),
+                  if (path.isNotEmpty)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Tooltip(
+                        message: 'Copy video',
+                        child: Material(
+                          color: Colors.black.withValues(alpha: 0.62),
+                          borderRadius: BorderRadius.circular(8),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => _copyFileToClipboard(path, label: 'Video'),
+                            child: const Padding(
+                              padding: EdgeInsets.all(6),
+                              child: Icon(Icons.copy_rounded, size: 15, color: Colors.white),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            }
+
+            if (hasExistingThumb) {
+              return buildVideoThumbCard(thumb);
+            }
+            return FutureBuilder<String?>(
+              future: _resolveVideoThumb(path, thumb),
+              builder: (context, snapshot) => buildVideoThumbCard(snapshot.data),
             );
           }
           return Chip(label: Text('${item['title'] ?? 'Media'}'));
@@ -2774,10 +2859,9 @@ Keywords=telegram;todo;tasks;
                             ? Color.alphaBlend(cs.primary.withValues(alpha: 0.24), cs.surface)
                             : cs.primary.withValues(alpha: 0.11),
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: isHighlighted ? cs.primary : cs.primary.withValues(alpha: 0.35),
-                          width: isHighlighted ? 2 : 1,
-                        ),
+                        border: isHighlighted
+                            ? Border.all(color: cs.primary, width: 2)
+                            : null,
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
