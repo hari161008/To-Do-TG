@@ -16,6 +16,7 @@ class AppPaths {
   String geminiApiKey = '';
   int? customThemeColor;
   bool isDarkMode = true;
+  bool highlightKeywords = true;
 
   AppPaths() {
     final env = Platform.environment;
@@ -63,6 +64,7 @@ class AppPaths {
         final rawColor = cfg['custom_theme_color'];
         if (rawColor is int) customThemeColor = rawColor;
         if (cfg['dark_mode'] is bool) isDarkMode = cfg['dark_mode'] as bool;
+        if (cfg['highlight_keywords'] is bool) highlightKeywords = cfg['highlight_keywords'] as bool;
       } catch (_) {}
     }
 
@@ -79,6 +81,7 @@ class AppPaths {
       if (geminiApiKey.isNotEmpty) 'gemini_api_key': geminiApiKey,
       if (customThemeColor != null) 'custom_theme_color': customThemeColor,
       'dark_mode': isDarkMode,
+      'highlight_keywords': highlightKeywords,
     };
     await sf.writeAsString(const JsonEncoder.withIndent('  ').convert(payload));
   }
@@ -101,6 +104,11 @@ class AppPaths {
 
   Future<void> saveDarkMode(bool dark) async {
     isDarkMode = dark;
+    await _writeSettings();
+  }
+
+  Future<void> saveHighlightKeywords(bool enabled) async {
+    highlightKeywords = enabled;
     await _writeSettings();
   }
 }
@@ -348,6 +356,7 @@ class _TodoHomePageState extends State<TodoHomePage> {
   NavFilter _filter = NavFilter.all;
   String _aiSummaryTab = 'features';
   bool _batchMode = false;
+  bool _highlightKeywords = kPaths.highlightKeywords;
   final Set<int> _selectedIds = {};
   final TextEditingController _searchCtrl = TextEditingController();
   final ScrollController _feedScrollCtrl = ScrollController();
@@ -1137,6 +1146,10 @@ Keywords=telegram;todo;tasks;
         _dynamicAiBugs = _parseAiSummaryList(cache['bugs']);
       } catch (_) {}
     }
+    final aiHtmlFile = File('${kPaths.dataDir}/ai_summary.html');
+    if (!await aiHtmlFile.exists() && (_currentAiFeatures.isNotEmpty || _currentAiBugs.isNotEmpty)) {
+      await _writeAiSummaryHtml(_currentAiFeatures, _currentAiBugs);
+    }
     if (mounted) setState(() {});
   }
 
@@ -1336,6 +1349,7 @@ Keywords=telegram;todo;tasks;
           }),
         );
       }
+      await _writeAiSummaryHtml(_currentAiFeatures, _currentAiBugs);
       if (mounted) setState(() {});
     }
   }
@@ -2253,6 +2267,23 @@ Keywords=telegram;todo;tasks;
                         ),
                       ),
                       const SizedBox(width: 8),
+                      IconButton(
+                        tooltip: _highlightKeywords ? 'Highlights: On' : 'Highlights: Off',
+                        style: IconButton.styleFrom(
+                          backgroundColor: _highlightKeywords ? cs.primary.withValues(alpha: 0.2) : cs.surface,
+                          foregroundColor: _highlightKeywords ? cs.primary : cs.onSurface.withValues(alpha: 0.65),
+                        ),
+                        onPressed: () {
+                          final next = !_highlightKeywords;
+                          setState(() => _highlightKeywords = next);
+                          kPaths.saveHighlightKeywords(next);
+                        },
+                        icon: Icon(
+                          _highlightKeywords ? Icons.border_color_rounded : Icons.border_color_outlined,
+                          size: 18,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
                       FilledButton.tonalIcon(
                         style: FilledButton.styleFrom(
                           backgroundColor: _batchMode ? cs.primary.withValues(alpha: 0.2) : cs.surface,
@@ -2543,6 +2574,12 @@ Keywords=telegram;todo;tasks;
   }
 
   Widget _buildHighlightedText(String text, ColorScheme cs, {double fontSize = 14, double height = 1.5}) {
+    if (!_highlightKeywords) {
+      return SelectableText(
+        text,
+        style: TextStyle(fontSize: fontSize, height: height, color: cs.onSurface),
+      );
+    }
     final lower = text.toLowerCase();
     final spans = <TextSpan>[];
     int i = 0;
@@ -2807,8 +2844,9 @@ Keywords=telegram;todo;tasks;
                 )),
             const Spacer(),
             Text(
-              (m['full_date'] ?? m['time'] ?? '').toString(),
-              style: TextStyle(fontSize: 11, color: cs.onSurface.withValues(alpha: 0.55)),
+              _formatMessageDateTime(m),
+              textAlign: TextAlign.right,
+              style: TextStyle(fontSize: 11, height: 1.35, color: cs.onSurface.withValues(alpha: 0.55)),
             ),
           ],
         ),
@@ -3254,6 +3292,34 @@ Keywords=telegram;todo;tasks;
     );
   }
 
+  static const List<String> _monthNames = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+
+  String _formatMessageDateTime(Map<String, dynamic> m) {
+    final dt = _parseMessageDateTime(m);
+    if (dt == null) {
+      return (m['full_date'] ?? m['time'] ?? '').toString();
+    }
+    final day = dt.day.toString().padLeft(2, '0');
+    final month = _monthNames[dt.month - 1];
+    final period = dt.hour >= 12 ? 'PM' : 'AM';
+    final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final minute = dt.minute.toString().padLeft(2, '0');
+    return '$day $month ${dt.year}\n$hour12:$minute $period';
+  }
+
   DateTime? _parseMessageDateTime(Map<String, dynamic> m) =>
       _parseDateTimeString((m['full_date'] ?? '').toString());
 
@@ -3565,6 +3631,10 @@ ${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
       final cacheFile = File('${kPaths.dataDir}/ai_summary_cache.json');
       await cacheFile.parent.create(recursive: true);
       await cacheFile.writeAsString(const JsonEncoder.withIndent('  ').convert(parsed));
+      await _writeAiSummaryHtml(
+        _filterActiveAiItems(nextFeatures),
+        _filterActiveAiItems(nextBugs),
+      );
 
       if (!mounted) return;
       setState(() {
@@ -3583,6 +3653,364 @@ ${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
       client.close(force: true);
       if (mounted) setState(() => _aiRefreshing = false);
     }
+  }
+
+  Future<void> _writeAiSummaryHtml(List<_AiSummaryItem> features, List<_AiSummaryItem> bugs) async {
+    try {
+      final msgById = _buildMsgById();
+      final sortedFeatures = features.toList()..sort((a, b) => _compareAiSummaryItems(a, b, msgById));
+      final sortedBugs = bugs.toList()..sort((a, b) => _compareAiSummaryItems(a, b, msgById));
+
+      String toHtmlMediaUrl(String rawPath) {
+        if (rawPath.isEmpty) return '';
+        final prefix = kPaths.dataDir.endsWith('/') ? kPaths.dataDir : '${kPaths.dataDir}/';
+        if (rawPath.startsWith(prefix)) {
+          return Uri.encodeFull(rawPath.substring(prefix.length));
+        }
+        return Uri.file(rawPath).toString();
+      }
+
+      List<Map<String, dynamic>> serialize(List<_AiSummaryItem> list) => list.map((item) {
+            final latest = _latestMessageForAiItem(item, msgById);
+            final date = latest != null ? _formatMessageDateTime(latest) : '';
+            final mediaList = <Map<String, String>>[];
+            for (final msgIdStr in item.ids) {
+              final parsedId = int.tryParse(msgIdStr.replaceFirst('#', '').trim());
+              final m = parsedId != null ? msgById[parsedId] : null;
+              if (m == null) continue;
+              final fwd = m['forwarded'] as Map<String, dynamic>?;
+              final rawMedia = <dynamic>[
+                if (fwd?['media'] is List) ...(fwd!['media'] as List),
+                if (m['media'] is List) ...(m['media'] as List),
+              ];
+              for (final raw in rawMedia) {
+                if (raw is! Map) continue;
+                final kind = (raw['kind'] ?? '').toString();
+                final path = (raw['path'] ?? '').toString();
+                var thumb = (raw['thumb'] ?? '').toString();
+                if (kind == 'video' && (thumb.isEmpty || !File(thumb).existsSync()) && path.isNotEmpty) {
+                  final safeName = path.split('/').last.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+                  final cachedThumb = '${kPaths.dataDir}/media/video_thumbs/$safeName.jpg';
+                  if (File(cachedThumb).existsSync()) thumb = cachedThumb;
+                }
+                final src = toHtmlMediaUrl(kind == 'photo' ? (path.isNotEmpty ? path : thumb) : path);
+                final thumbSrc = toHtmlMediaUrl(thumb);
+                if (src.isEmpty && thumbSrc.isEmpty) continue;
+                mediaList.add({
+                  'kind': kind,
+                  'src': src.isNotEmpty ? src : thumbSrc,
+                  'thumb': thumbSrc.isNotEmpty ? thumbSrc : src,
+                  'title': (raw['title'] ?? path.split('/').last).toString(),
+                  'duration': (raw['duration'] ?? '').toString(),
+                });
+              }
+            }
+            return {
+              'title': item.title,
+              'summary': item.summary,
+              'ids': item.ids,
+              'date': date,
+              'media': mediaList,
+            };
+          }).toList();
+
+      final payloadJson = jsonEncode({
+        'features': serialize(sortedFeatures),
+        'bugs': serialize(sortedBugs),
+      }).replaceAll('</', r'<\/');
+
+      final html = '''<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Summary — Features &amp; Bugs</title>
+  <style>
+    :root {
+      --bg: #1e1e1e;
+      --surface: #28282c;
+      --surface-hover: #303036;
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #62a0ea;
+      --accent-soft: rgba(98, 160, 234, 0.16);
+      --bug: #f66151;
+      --bug-soft: rgba(246, 97, 81, 0.16);
+      --success: #57e389;
+      --pill-bg: #232327;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      padding: 28px 20px 60px;
+    }
+    .container { max-width: 960px; margin: 0 auto; }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+    .title-wrap h1 { margin: 0; font-size: 1.55rem; font-weight: 700; letter-spacing: -0.02em; }
+    .title-wrap p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; }
+    .pills {
+      display: inline-flex;
+      background: var(--pill-bg);
+      border: 1px solid var(--border);
+      padding: 4px;
+      border-radius: 999px;
+      gap: 4px;
+    }
+    .pill-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.92rem;
+      padding: 9px 18px;
+      border-radius: 999px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .pill-btn.active[data-tab="features"] { background: var(--accent-soft); color: var(--accent); }
+    .pill-btn.active[data-tab="bugs"] { background: var(--bug-soft); color: var(--bug); }
+    .badge { font-size: 0.78rem; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,0.08); }
+    .search-row { margin-bottom: 18px; }
+    .search-input {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.95rem;
+      outline: none;
+    }
+    .list { display: flex; flex-direction: column; gap: 12px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+    }
+    .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+    .card-title { margin: 0; font-size: 1rem; font-weight: 700; }
+    .copy-card-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.04);
+      color: var(--muted);
+      border-radius: 8px;
+      padding: 4px 10px;
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+    .card-body { margin: 0 0 12px; white-space: pre-line; font-size: 0.92rem; color: rgba(243,244,246,0.9); }
+    .media-grid { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
+    .media-grid img, .media-grid video {
+      max-width: 360px;
+      max-height: 240px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #000;
+      display: block;
+    }
+    .file-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 10px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid var(--border);
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+    .card-footer { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .msg-ids { display: flex; flex-wrap: wrap; gap: 8px; }
+    .msg-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid var(--border);
+    }
+    .msg-chip button {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 0 2px;
+      font-size: 0.78rem;
+    }
+    .date-label { font-size: 0.78rem; color: var(--muted); white-space: pre-line; text-align: right; }
+    .copied { color: var(--success) !important; }
+    .empty { text-align: center; color: var(--muted); padding: 40px 16px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="title-wrap">
+        <h1>AI Summary</h1>
+        <p>Summarized features and bugs from your Telegram To-Do chat</p>
+      </div>
+      <div class="pills" role="tablist">
+        <button class="pill-btn active" data-tab="features">Features <span class="badge" id="features-count">0</span></button>
+        <button class="pill-btn" data-tab="bugs">Bugs <span class="badge" id="bugs-count">0</span></button>
+      </div>
+    </div>
+    <div class="search-row">
+      <input id="search" class="search-input" type="search" placeholder="Filter summary by keyword or #message id..." />
+    </div>
+    <div id="list" class="list"></div>
+  </div>
+  <script>
+    const data = $payloadJson;
+    let activeTab = "features";
+    const listEl = document.getElementById("list");
+    const searchEl = document.getElementById("search");
+    document.getElementById("features-count").textContent = data.features.length;
+    document.getElementById("bugs-count").textContent = data.bugs.length;
+
+    async function copyText(text, btn) {
+      try {
+        await navigator.clipboard.writeText(text);
+        const orig = btn.textContent;
+        btn.textContent = "Copied";
+        btn.classList.add("copied");
+        setTimeout(() => { btn.textContent = orig; btn.classList.remove("copied"); }, 1100);
+      } catch (_) {}
+    }
+
+    function render() {
+      const q = searchEl.value.trim().toLowerCase();
+      const items = (data[activeTab] || []).filter(item =>
+        !q ||
+        item.title.toLowerCase().includes(q) ||
+        item.summary.toLowerCase().includes(q) ||
+        item.ids.some(id => id.toLowerCase().includes(q))
+      );
+      listEl.innerHTML = "";
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = "No matching items found.";
+        listEl.appendChild(empty);
+        return;
+      }
+      for (const item of items) {
+        const card = document.createElement("article");
+        card.className = "card";
+        const top = document.createElement("div");
+        top.className = "card-top";
+        const h = document.createElement("h3");
+        h.className = "card-title";
+        h.textContent = item.title;
+        const copyBtn = document.createElement("button");
+        copyBtn.className = "copy-card-btn";
+        copyBtn.textContent = "Copy";
+        copyBtn.onclick = () => copyText(`\${item.title} (\${item.ids.join(", ")})\\n\${item.summary}`, copyBtn);
+        top.appendChild(h);
+        top.appendChild(copyBtn);
+        const body = document.createElement("p");
+        body.className = "card-body";
+        body.textContent = item.summary;
+        card.appendChild(top);
+        card.appendChild(body);
+        if (item.media && item.media.length) {
+          const mediaWrap = document.createElement("div");
+          mediaWrap.className = "media-grid";
+          for (const m of item.media) {
+            if (m.kind === "photo") {
+              const a = document.createElement("a");
+              a.href = m.src;
+              a.target = "_blank";
+              const img = document.createElement("img");
+              img.src = m.thumb || m.src;
+              img.loading = "lazy";
+              a.appendChild(img);
+              mediaWrap.appendChild(a);
+            } else if (m.kind === "video") {
+              const video = document.createElement("video");
+              video.controls = true;
+              video.preload = "metadata";
+              video.src = m.src;
+              if (m.thumb) video.poster = m.thumb;
+              mediaWrap.appendChild(video);
+            } else {
+              const a = document.createElement("a");
+              a.className = "file-chip";
+              a.href = m.src;
+              a.target = "_blank";
+              a.textContent = m.title || "Attachment";
+              mediaWrap.appendChild(a);
+            }
+          }
+          card.appendChild(mediaWrap);
+        }
+        const footer = document.createElement("div");
+        footer.className = "card-footer";
+        const idsWrap = document.createElement("div");
+        idsWrap.className = "msg-ids";
+        for (const id of item.ids) {
+          const chip = document.createElement("div");
+          chip.className = "msg-chip";
+          const span = document.createElement("span");
+          span.textContent = id;
+          const btn = document.createElement("button");
+          btn.textContent = "Copy";
+          btn.onclick = () => copyText(id, btn);
+          chip.appendChild(span);
+          chip.appendChild(btn);
+          idsWrap.appendChild(chip);
+        }
+        footer.appendChild(idsWrap);
+        if (item.date) {
+          const dateEl = document.createElement("span");
+          dateEl.className = "date-label";
+          dateEl.textContent = item.date;
+          footer.appendChild(dateEl);
+        }
+        card.appendChild(footer);
+        listEl.appendChild(card);
+      }
+    }
+
+    document.querySelectorAll(".pill-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        activeTab = btn.dataset.tab;
+        document.querySelectorAll(".pill-btn").forEach(b => b.classList.toggle("active", b === btn));
+        render();
+      });
+    });
+    searchEl.addEventListener("input", render);
+    render();
+  </script>
+</body>
+</html>''';
+
+      final htmlFile = File('${kPaths.dataDir}/ai_summary.html');
+      await htmlFile.parent.create(recursive: true);
+      await htmlFile.writeAsString(html);
+    } catch (_) {}
   }
 
   Widget _buildAiSummaryView(ColorScheme cs) {
@@ -3699,9 +4127,7 @@ ${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
                   itemBuilder: (ctx, index) {
                     final item = items[index];
                     final latestMsg = _latestMessageForAiItem(item, msgById);
-                    final dateLabel = latestMsg != null
-                        ? (latestMsg['full_date'] ?? latestMsg['time'] ?? '').toString()
-                        : '';
+                    final dateLabel = latestMsg != null ? _formatMessageDateTime(latestMsg) : '';
                     final mediaItems = <dynamic>[];
                     for (final msgIdStr in item.ids) {
                       final parsedId = int.tryParse(msgIdStr.replaceFirst('#', '').trim());
@@ -3826,7 +4252,8 @@ ${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
                                     const SizedBox(width: 12),
                                     Text(
                                       dateLabel,
-                                      style: TextStyle(fontSize: 11, color: cs.onSurface.withValues(alpha: 0.55)),
+                                      textAlign: TextAlign.right,
+                                      style: TextStyle(fontSize: 11, height: 1.35, color: cs.onSurface.withValues(alpha: 0.55)),
                                     ),
                                   ],
                                 ],
