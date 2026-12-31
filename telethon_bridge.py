@@ -658,7 +658,7 @@ async def cmd_refresh() -> dict:
                 save_json(MESSAGES_FILE, payload)
                 write_todos_md()
 
-            cfg["last_sync"] = datetime.now().strftime("%d %b %Y, %H:%M:%S")
+            cfg["last_sync"] = datetime.now().strftime("%d %B %Y\n%-I:%M %p")
             save_json(CONFIG_FILE, cfg)
             return {"ok": True, "added": len(new_msgs), "updated": updated, "deleted": deleted, "total": len(payload["messages"]), "last_sync": cfg["last_sync"]}
         except FloodWaitError as exc:

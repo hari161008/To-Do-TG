@@ -2208,8 +2208,8 @@ Keywords=telegram;todo;tasks;
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              _lastSync.isNotEmpty ? _lastSync : 'Not synced yet',
-                              style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.80)),
+                              _lastSync.isNotEmpty ? _formatLastSync(_lastSync) : 'Not synced yet',
+                              style: TextStyle(fontSize: 11.5, height: 1.35, color: cs.onSurface.withValues(alpha: 0.80)),
                               softWrap: true,
                             ),
                           ],
@@ -3307,17 +3307,51 @@ Keywords=telegram;todo;tasks;
     'December',
   ];
 
-  String _formatMessageDateTime(Map<String, dynamic> m) {
-    final dt = _parseMessageDateTime(m);
-    if (dt == null) {
-      return (m['full_date'] ?? m['time'] ?? '').toString();
-    }
+  String _formatDateTime(DateTime dt) {
     final day = dt.day.toString().padLeft(2, '0');
     final month = _monthNames[dt.month - 1];
     final period = dt.hour >= 12 ? 'PM' : 'AM';
     final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
     final minute = dt.minute.toString().padLeft(2, '0');
     return '$day $month ${dt.year}\n$hour12:$minute $period';
+  }
+
+  String _formatMessageDateTime(Map<String, dynamic> m) {
+    final dt = _parseMessageDateTime(m);
+    if (dt == null) {
+      return (m['full_date'] ?? m['time'] ?? '').toString();
+    }
+    return _formatDateTime(dt);
+  }
+
+  String _formatLastSync(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+
+    final numericDt = _parseDateTimeString(trimmed);
+    if (numericDt != null) return _formatDateTime(numericDt);
+
+    // Parse "31 Dec 2026, 13:42:33" or "31 December 2026\n1:42 PM"
+    final textMatch = RegExp(
+      r'^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?$',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (textMatch != null) {
+      final day = int.parse(textMatch.group(1)!);
+      final monthToken = textMatch.group(2)!.toLowerCase();
+      final monthIdx = _monthNames.indexWhere((m) => m.toLowerCase().startsWith(monthToken.substring(0, math.min(3, monthToken.length))));
+      if (monthIdx != -1) {
+        final year = int.parse(textMatch.group(3)!);
+        var hour = int.parse(textMatch.group(4)!);
+        final minute = int.parse(textMatch.group(5)!);
+        final second = int.tryParse(textMatch.group(6) ?? '') ?? 0;
+        final ampm = textMatch.group(7)?.toUpperCase();
+        if (ampm == 'PM' && hour < 12) hour += 12;
+        if (ampm == 'AM' && hour == 12) hour = 0;
+        return _formatDateTime(DateTime(year, monthIdx + 1, day, hour, minute, second));
+      }
+    }
+    return trimmed;
   }
 
   DateTime? _parseMessageDateTime(Map<String, dynamic> m) =>
