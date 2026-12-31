@@ -222,6 +222,10 @@ class _TodoHomePageState extends State<TodoHomePage> {
   String _lastSync = '';
   bool _authorized = false;
   String _meName = '';
+  String _chatName = '';
+  int _topicId = 0;
+  String _sourceLink = '';
+  bool _hasSource = false;
   bool _busy = false;
   String _syncProgress = '';
   DateTime? _refreshCooldownUntil;
@@ -268,6 +272,11 @@ class _TodoHomePageState extends State<TodoHomePage> {
   List<_AiSummaryItem> get _currentAiBugs =>
       _filterActiveAiItems(_dynamicAiBugs.isNotEmpty ? _dynamicAiBugs : _aiBugsSummary);
 
+  String get _sourceLabel {
+    if (_chatName.isEmpty) return 'No source set';
+    return _topicId > 0 ? '$_chatName • Topic #$_topicId' : _chatName;
+  }
+
   Future<void> _startupFlow() async {
     final env = Platform.environment;
     final appImagePath = env['APPIMAGE'];
@@ -284,6 +293,117 @@ class _TodoHomePageState extends State<TodoHomePage> {
     if (!kPaths.hasSavedDataDir) {
       await _promptInitialFolder();
     }
+
+    await _checkStatus();
+    if (!_hasSource && mounted) {
+      await _promptSourceLink();
+    }
+  }
+
+  Future<bool> _setTelegramSource(String rawLink) async {
+    final res = await _runBridge(['set-source', '--link', rawLink.trim()]);
+    if (res['ok'] == true) {
+      if (mounted) {
+        setState(() {
+          _chatName = (res['chat'] ?? '').toString();
+          _topicId = int.tryParse((res['topic_id'] ?? 0).toString()) ?? 0;
+          _sourceLink = (res['source_link'] ?? rawLink.trim()).toString();
+          _hasSource = _chatName.isNotEmpty;
+        });
+      }
+      _toast('Source set to $_sourceLabel');
+      return true;
+    } else {
+      _toast((res['error'] ?? 'Invalid Telegram link').toString());
+      return false;
+    }
+  }
+
+  Future<void> _promptSourceLink() async {
+    if (!mounted) return;
+    final ctrl = TextEditingController();
+    bool saving = false;
+    String errorText = '';
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Choose Telegram Source'),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Paste the link of the Telegram Group, Channel, or Group Topic you want to track:',
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  '• Group / Channel: https://t.me/mygroup\n'
+                  '• Group Topic: https://t.me/mygroup/2717\n'
+                  '• Private Group / Topic: https://t.me/c/1234567890/2717',
+                  style: TextStyle(fontSize: 12, height: 1.45),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: ctrl,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: 'Telegram Link',
+                    hintText: 'https://t.me/...',
+                    errorText: errorText.isEmpty ? null : errorText,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: const Text('Skip for Now'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final link = ctrl.text.trim();
+                      if (link.isEmpty) {
+                        setDlg(() => errorText = 'Please paste a Telegram link.');
+                        return;
+                      }
+                      setDlg(() {
+                        saving = true;
+                        errorText = '';
+                      });
+                      final res = await _runBridge(['set-source', '--link', link]);
+                      if (res['ok'] == true) {
+                        if (mounted) {
+                          setState(() {
+                            _chatName = (res['chat'] ?? '').toString();
+                            _topicId = int.tryParse((res['topic_id'] ?? 0).toString()) ?? 0;
+                            _sourceLink = (res['source_link'] ?? link).toString();
+                            _hasSource = _chatName.isNotEmpty;
+                          });
+                        }
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        _toast('Source set to $_sourceLabel');
+                      } else {
+                        setDlg(() {
+                          saving = false;
+                          errorText = (res['error'] ?? 'Invalid link').toString();
+                        });
+                      }
+                    },
+              child: Text(saving ? 'Saving…' : 'Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
   }
 
   Future<void> _promptInstall(String currentAppImage, String installedAppImage, String home) async {
@@ -528,6 +648,12 @@ Keywords=telegram;todo;tasks;
 
   Future<void> _openSettingsPage() async {
     final apiKeyCtrl = TextEditingController(text: kPaths.geminiApiKey);
+    final initialSource = _sourceLink.isNotEmpty
+        ? _sourceLink
+        : (_chatName.isNotEmpty
+            ? (_topicId > 0 ? 'https://t.me/$_chatName/$_topicId' : 'https://t.me/$_chatName')
+            : '');
+    final sourceLinkCtrl = TextEditingController(text: initialSource);
     bool obscureKey = true;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -581,7 +707,7 @@ Keywords=telegram;todo;tasks;
                         child: ListTile(
                           leading: Icon(_authorized ? Icons.account_circle_outlined : Icons.login_rounded),
                           title: Text(_authorized ? 'Connected as $_meName' : 'Not connected'),
-                          subtitle: const Text('Telethon session for EverlastingAndroidTweak #2717'),
+                          subtitle: Text(_hasSource ? 'Target: $_sourceLabel' : 'No group, channel, or topic link set'),
                           trailing: _authorized
                               ? FilledButton.tonal(
                                   onPressed: () async {
@@ -597,6 +723,49 @@ Keywords=telegram;todo;tasks;
                                   },
                                   child: const Text('Connect'),
                                 ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Group / Channel / Topic Link',
+                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Paste any t.me link (e.g. https://t.me/group, https://t.me/group/2717, or https://t.me/c/...).',
+                                style: TextStyle(fontSize: 12, color: cs.onSurface.withValues(alpha: 0.65)),
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: sourceLinkCtrl,
+                                      decoration: InputDecoration(
+                                        hintText: 'https://t.me/...',
+                                        isDense: true,
+                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  FilledButton(
+                                    onPressed: () async {
+                                      final ok = await _setTelegramSource(sourceLinkCtrl.text);
+                                      if (ok && ctx.mounted) setPage(() {});
+                                    },
+                                    child: const Text('Save'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                       const SizedBox(height: 18),
@@ -680,6 +849,8 @@ Keywords=telegram;todo;tasks;
         ),
       ),
     );
+    apiKeyCtrl.dispose();
+    sourceLinkCtrl.dispose();
   }
 
   Future<Map<String, dynamic>> _runBridge(List<String> args) async {
@@ -775,6 +946,10 @@ Keywords=telegram;todo;tasks;
     setState(() {
       _authorized = res['authorized'] == true;
       _meName = (res['me'] ?? '').toString();
+      _chatName = (res['chat'] ?? '').toString();
+      _topicId = int.tryParse((res['topic_id'] ?? 0).toString()) ?? 0;
+      _sourceLink = (res['source_link'] ?? '').toString();
+      _hasSource = res['has_source'] == true;
       if ((res['last_sync'] ?? '').toString().isNotEmpty) {
         _lastSync = res['last_sync'].toString();
       }
@@ -1494,7 +1669,7 @@ Keywords=telegram;todo;tasks;
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(_title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15), overflow: TextOverflow.ellipsis),
-                            Text('Topic #2717', style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.55))),
+                            Text(_sourceLabel, style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.55)), overflow: TextOverflow.ellipsis),
                           ],
                         ),
                       ),

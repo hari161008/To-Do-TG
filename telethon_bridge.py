@@ -40,8 +40,8 @@ TODOS_MD_FILE = DATA_DIR / "todos.md"
 SESSION_FILE = DATA_DIR / "telethon"
 
 DEFAULT_EXPORT = Path("/home/hari/Antigravity Workspace/ChatExport_2026-12-30")
-DEFAULT_CHAT = "EverlastingAndroidTweak"
-DEFAULT_TOPIC_ID = 2717
+DEFAULT_CHAT = ""
+DEFAULT_TOPIC_ID = 0
 
 
 def load_json(path: Path, default: Any) -> Any:
@@ -81,6 +81,57 @@ def write_todos_md() -> str:
     return str(TODOS_MD_FILE)
 
 
+def parse_telegram_link(raw_link: str) -> tuple[str | int, int, str]:
+    s = raw_link.strip()
+    if not s:
+        raise ValueError("Please paste a Telegram group, channel, or topic link.")
+
+    # Handle @username directly
+    if s.startswith("@") and "/" not in s:
+        username = s.lstrip("@").strip()
+        if not username:
+            raise ValueError("Invalid Telegram username.")
+        return username, 0, f"https://t.me/{username}"
+
+    # Strip protocol and domain
+    clean = s
+    for prefix in ("https://", "http://"):
+        if clean.lower().startswith(prefix):
+            clean = clean[len(prefix):]
+            break
+    for domain in ("t.me/", "telegram.me/", "telegram.dog/"):
+        if clean.lower().startswith(domain):
+            clean = clean[len(domain):]
+            break
+
+    # Extract optional ?topic=123 query param
+    query_topic = 0
+    if "?" in clean:
+        path_part, query_part = clean.split("?", 1)
+        for kv in query_part.split("&"):
+            if kv.startswith("topic=") and kv[6:].isdigit():
+                query_topic = int(kv[6:])
+        clean = path_part
+
+    parts = [p for p in clean.strip("/").split("/") if p]
+    if not parts:
+        raise ValueError("Invalid Telegram link. Example: https://t.me/groupname or https://t.me/groupname/123")
+
+    if parts[0] == "c":
+        if len(parts) < 2 or not parts[1].isdigit():
+            raise ValueError("Invalid private Telegram link. Example: https://t.me/c/1234567890/123")
+        chat_id = int(f"-100{parts[1]}")
+        topic_id = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else query_topic
+        return chat_id, topic_id, s
+
+    if parts[0] in ("joinchat",) or parts[0].startswith("+"):
+        raise ValueError("Invite links (+) are not supported directly. Join the group/channel first and paste its t.me/username or t.me/c/... link.")
+
+    username = parts[0].lstrip("@")
+    topic_id = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else query_topic
+    return username, topic_id, s
+
+
 def load_config() -> dict:
     cfg = load_json(CONFIG_FILE, {})
     return {
@@ -89,7 +140,8 @@ def load_config() -> dict:
         "phone": cfg.get("phone", ""),
         "phone_code_hash": cfg.get("phone_code_hash", ""),
         "chat": cfg.get("chat", DEFAULT_CHAT),
-        "topic_id": int(cfg.get("topic_id", DEFAULT_TOPIC_ID)),
+        "topic_id": int(cfg.get("topic_id") or DEFAULT_TOPIC_ID),
+        "source_link": cfg.get("source_link", ""),
         "last_sync": cfg.get("last_sync", ""),
     }
 
@@ -322,7 +374,21 @@ async def cmd_status() -> dict:
         "authorized": authorized,
         "me": me_name,
         "last_sync": cfg.get("last_sync", ""),
+        "chat": cfg.get("chat", ""),
+        "topic_id": cfg.get("topic_id", 0),
+        "source_link": cfg.get("source_link", ""),
+        "has_source": bool(cfg.get("chat")),
     }
+
+
+def cmd_set_source(link: str) -> dict:
+    chat, topic_id, clean_link = parse_telegram_link(link)
+    cfg = load_json(CONFIG_FILE, {})
+    cfg["chat"] = chat
+    cfg["topic_id"] = topic_id
+    cfg["source_link"] = clean_link
+    save_json(CONFIG_FILE, cfg)
+    return {"ok": True, "chat": chat, "topic_id": topic_id, "source_link": clean_link}
 
 
 async def cmd_send_code(api_id: str, api_hash: str, phone: str) -> dict:
@@ -433,6 +499,8 @@ async def cmd_refresh() -> dict:
             return {"ok": False, "error": "Sync already in progress. Please wait."}
 
         cfg = load_config()
+        if not cfg.get("chat"):
+            return {"ok": False, "error": "No Telegram group, channel, or topic link set. Please paste one in Settings."}
         client = await get_telethon_client()
         if not client:
             return {"ok": False, "error": "Not configured. Click Connect Telegram first."}
@@ -440,16 +508,23 @@ async def cmd_refresh() -> dict:
             if not await client.is_user_authorized():
                 return {"ok": False, "error": "Not signed in. Click Connect Telegram first."}
 
-            payload = load_json(MESSAGES_FILE, {"title": "To Do (For Dev)", "chat": cfg["chat"], "topic_id": cfg["topic_id"], "messages": []})
+            default_title = "To Do (For Dev)"
+            payload = load_json(MESSAGES_FILE, {"title": default_title, "chat": cfg["chat"], "topic_id": cfg["topic_id"], "messages": []})
             archived = load_json(ARCHIVED_FILE, [])
             existing_ids = {m["id"] for m in payload["messages"] if isinstance(m.get("id"), int)}
             archived_ids = {m["id"] for m in archived if isinstance(m.get("id"), int)}
-            max_id = max(existing_ids | archived_ids, default=cfg["topic_id"])
+            max_id = max(existing_ids | archived_ids, default=cfg["topic_id"] or 0)
 
             entity = await client.get_entity(cfg["chat"])
+            entity_title = getattr(entity, "title", None) or str(cfg["chat"])
+            if not payload.get("title") or payload.get("title") == default_title:
+                payload["title"] = entity_title
             new_msgs = []
             processed = 0
-            async for msg in client.iter_messages(entity, reply_to=cfg["topic_id"], min_id=max_id, reverse=True):
+            iter_kwargs = {"min_id": max_id, "reverse": True}
+            if cfg["topic_id"] > 0:
+                iter_kwargs["reply_to"] = cfg["topic_id"]
+            async for msg in client.iter_messages(entity, **iter_kwargs):
                 if msg.id in existing_ids or msg.id in archived_ids:
                     continue
                 processed += 1
@@ -624,6 +699,9 @@ def main() -> None:
 
     sub.add_parser("export-md")
 
+    p_src = sub.add_parser("set-source")
+    p_src.add_argument("--link", required=True)
+
     args = parser.parse_args()
     try:
         if args.cmd == "seed":
@@ -643,6 +721,8 @@ def main() -> None:
             res = asyncio.run(cmd_delete(id_list, args.archive, args.remote))
         elif args.cmd == "export-md":
             res = {"ok": True, "path": write_todos_md()}
+        elif args.cmd == "set-source":
+            res = cmd_set_source(args.link)
         else:
             res = {"ok": False, "error": "Unknown command"}
     except Exception as exc:
