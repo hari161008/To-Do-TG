@@ -13,6 +13,7 @@ class AppPaths {
   late final String settingsFile;
   bool hasSavedDataDir = false;
   String geminiApiKey = '';
+  int? customThemeColor;
 
   AppPaths() {
     final env = Platform.environment;
@@ -57,6 +58,8 @@ class AppPaths {
           hasSavedDataDir = true;
         }
         geminiApiKey = (cfg['gemini_api_key'] ?? '').toString().trim();
+        final rawColor = cfg['custom_theme_color'];
+        if (rawColor is int) customThemeColor = rawColor;
       } catch (_) {}
     }
 
@@ -71,6 +74,7 @@ class AppPaths {
     final payload = <String, dynamic>{
       if (hasSavedDataDir) 'data_dir': dataDir,
       if (geminiApiKey.isNotEmpty) 'gemini_api_key': geminiApiKey,
+      if (customThemeColor != null) 'custom_theme_color': customThemeColor,
     };
     await sf.writeAsString(const JsonEncoder.withIndent('  ').convert(payload));
   }
@@ -83,6 +87,11 @@ class AppPaths {
 
   Future<void> saveGeminiApiKey(String key) async {
     geminiApiKey = key.trim();
+    await _writeSettings();
+  }
+
+  Future<void> saveCustomThemeColor(int? argb) async {
+    customThemeColor = argb;
     await _writeSettings();
   }
 }
@@ -105,6 +114,8 @@ class MyTgTodoApp extends StatefulWidget {
 
 class _MyTgTodoAppState extends State<MyTgTodoApp> {
   ThemeMode _themeMode = ThemeMode.dark;
+  Color? _pfpAccentColor;
+  Color? _customColor = kPaths.customThemeColor != null ? Color(kPaths.customThemeColor!) : null;
 
   void _toggleTheme() {
     setState(() {
@@ -112,34 +123,72 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
     });
   }
 
+  void _setPfpAccentColor(Color? c) {
+    if (_pfpAccentColor == c) return;
+    setState(() => _pfpAccentColor = c);
+  }
+
+  void _setCustomColor(Color? c, {bool persist = false}) {
+    setState(() => _customColor = c);
+    if (persist) {
+      kPaths.saveCustomThemeColor(c?.toARGB32());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    const adwaitaBlueDark = Color(0xFF62A0EA);
-    const adwaitaBlueLight = Color(0xFF1C71D8);
+    final seed = _customColor ?? _pfpAccentColor ?? const Color(0xFF62A0EA);
+    final seedHsv = HSVColor.fromColor(seed);
+    final primaryDark = seedHsv
+        .withSaturation(seedHsv.saturation.clamp(0.35, 0.85))
+        .withValue(seedHsv.value.clamp(0.68, 0.96))
+        .toColor();
+    final onPrimaryDark = ThemeData.estimateBrightnessForColor(primaryDark) == Brightness.dark
+        ? Colors.white
+        : const Color(0xFF111318);
+    final primaryLight = seedHsv
+        .withSaturation(seedHsv.saturation.clamp(0.45, 0.92))
+        .withValue(seedHsv.value.clamp(0.42, 0.78))
+        .toColor();
+    final onPrimaryLight = ThemeData.estimateBrightnessForColor(primaryLight) == Brightness.dark
+        ? Colors.white
+        : const Color(0xFF111318);
+
+    final darkLowest = Color.alphaBlend(primaryDark.withValues(alpha: 0.06), const Color(0xFF111113));
+    final darkLow = Color.alphaBlend(primaryDark.withValues(alpha: 0.09), const Color(0xFF151518));
+    final darkSurface = Color.alphaBlend(primaryDark.withValues(alpha: 0.12), const Color(0xFF1B1B1F));
+    final darkHigh = Color.alphaBlend(primaryDark.withValues(alpha: 0.16), const Color(0xFF232328));
+
+    final lightLowest = Color.alphaBlend(primaryLight.withValues(alpha: 0.07), const Color(0xFFF6F6F8));
+    final lightLow = Color.alphaBlend(primaryLight.withValues(alpha: 0.11), const Color(0xFFEEEFF3));
+    final lightSurface = Color.alphaBlend(primaryLight.withValues(alpha: 0.03), const Color(0xFFFFFFFF));
+    final lightHigh = Color.alphaBlend(primaryLight.withValues(alpha: 0.15), const Color(0xFFE6E8EE));
 
     final darkTheme = ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
-      colorScheme: const ColorScheme.dark(
-        primary: adwaitaBlueDark,
-        onPrimary: Color(0xFF0E1B2B),
-        surface: Color(0xFF222226),
-        onSurface: Color(0xFFF3F3F5),
-        surfaceContainerLow: Color(0xFF1B1B1F),
-        surfaceContainerLowest: Color(0xFF161618),
-        surfaceContainerHigh: Color(0xFF2C2C32),
+      colorScheme: ColorScheme.dark(
+        primary: primaryDark,
+        onPrimary: onPrimaryDark,
+        secondaryContainer: primaryDark.withValues(alpha: 0.20),
+        onSecondaryContainer: primaryDark,
+        surface: darkSurface,
+        onSurface: const Color(0xFFF3F3F5),
+        surfaceContainerLow: darkLow,
+        surfaceContainerLowest: darkLowest,
+        surfaceContainerHigh: darkHigh,
         outlineVariant: Colors.transparent,
-        error: Color(0xFFF66151),
+        error: const Color(0xFFF66151),
       ),
-      scaffoldBackgroundColor: const Color(0xFF161618),
+      scaffoldBackgroundColor: darkLowest,
       cardTheme: CardThemeData(
-        color: const Color(0xFF222226),
+        color: darkSurface,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: const Color(0xFF222226),
+        backgroundColor: darkSurface,
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
@@ -148,26 +197,28 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
     final lightTheme = ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      colorScheme: const ColorScheme.light(
-        primary: adwaitaBlueLight,
-        onPrimary: Colors.white,
-        surface: Color(0xFFFFFFFF),
-        onSurface: Color(0xFF1F2328),
-        surfaceContainerLow: Color(0xFFECEEF2),
-        surfaceContainerLowest: Color(0xFFF4F5F7),
-        surfaceContainerHigh: Color(0xFFE5E8EE),
+      colorScheme: ColorScheme.light(
+        primary: primaryLight,
+        onPrimary: onPrimaryLight,
+        secondaryContainer: primaryLight.withValues(alpha: 0.16),
+        onSecondaryContainer: primaryLight,
+        surface: lightSurface,
+        onSurface: const Color(0xFF1F2328),
+        surfaceContainerLow: lightLow,
+        surfaceContainerLowest: lightLowest,
+        surfaceContainerHigh: lightHigh,
         outlineVariant: Colors.transparent,
-        error: Color(0xFFE01B24),
+        error: const Color(0xFFE01B24),
       ),
-      scaffoldBackgroundColor: const Color(0xFFF4F5F7),
+      scaffoldBackgroundColor: lightLowest,
       cardTheme: CardThemeData(
-        color: const Color(0xFFFFFFFF),
+        color: lightSurface,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: const Color(0xFFFFFFFF),
+        backgroundColor: lightSurface,
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
@@ -182,6 +233,10 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
       home: TodoHomePage(
         isDark: _themeMode == ThemeMode.dark,
         onToggleTheme: _toggleTheme,
+        activeAccentColor: seed,
+        isCustomColor: _customColor != null,
+        onPfpColorExtracted: _setPfpAccentColor,
+        onCustomColorChanged: _setCustomColor,
       ),
     );
   }
@@ -204,11 +259,19 @@ class _AiSummaryItem {
 class TodoHomePage extends StatefulWidget {
   final bool isDark;
   final VoidCallback onToggleTheme;
+  final Color activeAccentColor;
+  final bool isCustomColor;
+  final ValueChanged<Color?> onPfpColorExtracted;
+  final void Function(Color?, {bool persist}) onCustomColorChanged;
 
   const TodoHomePage({
     super.key,
     required this.isDark,
     required this.onToggleTheme,
+    required this.activeAccentColor,
+    required this.isCustomColor,
+    required this.onPfpColorExtracted,
+    required this.onCustomColorChanged,
   });
 
   @override
@@ -531,7 +594,66 @@ Keywords=telegram;todo;tasks;
     super.initState();
     _loadLocalData();
     _checkStatus();
+    _refreshPfpThemeColor();
     WidgetsBinding.instance.addPostFrameCallback((_) => _startupFlow());
+  }
+
+  Future<void> _refreshPfpThemeColor() async {
+    final avatarFile = File('${kPaths.dataDir}/chat_avatar.jpg');
+    if (!await avatarFile.exists()) {
+      widget.onPfpColorExtracted(null);
+      return;
+    }
+    try {
+      final bytes = await avatarFile.readAsBytes();
+      final codec = await instantiateImageCodec(bytes, targetWidth: 64, targetHeight: 64);
+      final frame = await codec.getNextFrame();
+      final bd = await frame.image.toByteData(format: ImageByteFormat.rawRgba);
+      frame.image.dispose();
+      codec.dispose();
+      if (bd == null) return;
+
+      final data = bd.buffer.asUint8List();
+      final buckets = List<double>.filled(30, 0);
+      final hueSum = List<double>.filled(30, 0);
+      final satSum = List<double>.filled(30, 0);
+      final valSum = List<double>.filled(30, 0);
+      final weightSum = List<double>.filled(30, 0);
+
+      for (int i = 0; i + 3 < data.length; i += 4) {
+        final a = data[i + 3];
+        if (a < 128) continue;
+        final c = Color.fromARGB(255, data[i], data[i + 1], data[i + 2]);
+        final hsv = HSVColor.fromColor(c);
+        if (hsv.saturation < 0.18 || hsv.value < 0.15) continue;
+        final b = (hsv.hue / 12.0).floor().clamp(0, 29);
+        final w = hsv.saturation * hsv.value;
+        buckets[b] += w;
+        hueSum[b] += hsv.hue * w;
+        satSum[b] += hsv.saturation * w;
+        valSum[b] += hsv.value * w;
+        weightSum[b] += w;
+      }
+
+      int best = -1;
+      double bestScore = 0;
+      for (int b = 0; b < 30; b++) {
+        if (buckets[b] > bestScore) {
+          bestScore = buckets[b];
+          best = b;
+        }
+      }
+      if (best != -1 && weightSum[best] > 0) {
+        final w = weightSum[best];
+        final extracted = HSVColor.fromAHSV(
+          1.0,
+          (hueSum[best] / w) % 360.0,
+          (satSum[best] / w).clamp(0.45, 0.88),
+          (valSum[best] / w).clamp(0.55, 0.92),
+        ).toColor();
+        if (mounted) widget.onPfpColorExtracted(extracted);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -678,6 +800,29 @@ Keywords=telegram;todo;tasks;
                       widget.onToggleTheme();
                       setPage(() {});
                     },
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: _HsvColorPicker(
+                      color: widget.activeAccentColor,
+                      isCustom: widget.isCustomColor,
+                      onChanged: (c) {
+                        widget.onCustomColorChanged(c, persist: false);
+                        setPage(() {});
+                      },
+                      onChangeEnd: (c) {
+                        widget.onCustomColorChanged(c, persist: true);
+                        setPage(() {});
+                      },
+                      onAutoFromPfp: () {
+                        widget.onCustomColorChanged(null, persist: true);
+                        _refreshPfpThemeColor();
+                        setPage(() {});
+                      },
+                    ),
                   ),
                 ),
                 const SizedBox(height: 18),
@@ -995,6 +1140,7 @@ Keywords=telegram;todo;tasks;
         _lastSync = res['last_sync'].toString();
       }
     });
+    _refreshPfpThemeColor();
   }
 
   void _toast(String msg) {
@@ -1058,6 +1204,7 @@ Keywords=telegram;todo;tasks;
         final updated = (res['updated'] ?? 0) as int;
         FileImage(File('${kPaths.dataDir}/chat_avatar.jpg')).evict();
         await _loadLocalData();
+        await _refreshPfpThemeColor();
         if (added > 0 && updated > 0) {
           _toast('Synced $added new and $updated edited message(s)!');
         } else if (added > 0) {
@@ -1737,7 +1884,7 @@ Keywords=telegram;todo;tasks;
                                       width: 40,
                                       height: 40,
                                       child: CustomPaint(
-                                        painter: _AppIconPainter(),
+                                        painter: _AppIconPainter(primaryColor: cs.primary),
                                       ),
                                     ),
                                     const SizedBox(width: 12),
@@ -1793,37 +1940,47 @@ Keywords=telegram;todo;tasks;
                 const SizedBox(height: 10),
 
                 Expanded(
-                  child: Scrollbar(
-                    controller: _sidebarScrollCtrl,
-                    interactive: true,
-                    child: ListView(
+                  child: ScrollbarTheme(
+                    data: ScrollbarThemeData(
+                      thickness: const WidgetStatePropertyAll(3.0),
+                      thumbColor: WidgetStatePropertyAll(cs.onSurface.withValues(alpha: 0.25)),
+                      trackColor: const WidgetStatePropertyAll(Colors.transparent),
+                      trackBorderColor: const WidgetStatePropertyAll(Colors.transparent),
+                      radius: const Radius.circular(999),
+                      crossAxisMargin: 2,
+                    ),
+                    child: Scrollbar(
                       controller: _sidebarScrollCtrl,
-                      padding: const EdgeInsets.fromLTRB(10, 4, 14, 4),
-                      children: [
-                      const _SidebarSectionLabel('To-Dos'),
-                      _NavTile(icon: Icons.forum_outlined, label: 'All Messages', count: _messages.length, selected: _filter == NavFilter.all, onTap: () => setState(() => _filter = NavFilter.all)),
-                      _NavTile(icon: Icons.push_pin_outlined, label: 'Pinned', count: pinnedCount, selected: _filter == NavFilter.pinned, onTap: () => setState(() => _filter = NavFilter.pinned)),
-                      _NavTile(icon: Icons.archive_outlined, label: 'Done Archive', count: _archived.length, selected: _filter == NavFilter.archived, onTap: () => setState(() => _filter = NavFilter.archived)),
+                      interactive: true,
+                      child: ListView(
+                        controller: _sidebarScrollCtrl,
+                        padding: const EdgeInsets.fromLTRB(10, 4, 14, 8),
+                        children: [
+                        const _SidebarSectionLabel('To-Dos'),
+                        _NavTile(icon: Icons.forum_outlined, label: 'All Messages', count: _messages.length, selected: _filter == NavFilter.all, onTap: () => setState(() => _filter = NavFilter.all)),
+                        _NavTile(icon: Icons.push_pin_outlined, label: 'Pinned', count: pinnedCount, selected: _filter == NavFilter.pinned, onTap: () => setState(() => _filter = NavFilter.pinned)),
+                        _NavTile(icon: Icons.archive_outlined, label: 'Done Archive', count: _archived.length, selected: _filter == NavFilter.archived, onTap: () => setState(() => _filter = NavFilter.archived)),
 
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-                        child: Container(height: 1, color: cs.onSurface.withValues(alpha: 0.08)),
-                      ),
-                      const _SidebarSectionLabel('Categories'),
-                      _NavTile(icon: Icons.bug_report_outlined, label: 'Bugs', count: bugCount, selected: _filter == NavFilter.bugs, onTap: () => setState(() => _filter = NavFilter.bugs)),
-                      _NavTile(icon: Icons.lightbulb_outline_rounded, label: 'Features', count: featureCount, selected: _filter == NavFilter.features, onTap: () => setState(() => _filter = NavFilter.features)),
-                      _NavTile(icon: Icons.design_services_outlined, label: 'Changes', count: changeCount, selected: _filter == NavFilter.changes, onTap: () => setState(() => _filter = NavFilter.changes)),
-                      _NavTile(icon: Icons.auto_awesome_outlined, label: 'AI Summary', count: _currentAiFeatures.length + _currentAiBugs.length, selected: _filter == NavFilter.aiSummary, onTap: () => setState(() => _filter = NavFilter.aiSummary)),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+                          child: Container(height: 1, color: cs.onSurface.withValues(alpha: 0.08)),
+                        ),
+                        const _SidebarSectionLabel('Categories'),
+                        _NavTile(icon: Icons.bug_report_outlined, label: 'Bugs', count: bugCount, selected: _filter == NavFilter.bugs, onTap: () => setState(() => _filter = NavFilter.bugs)),
+                        _NavTile(icon: Icons.lightbulb_outline_rounded, label: 'Features', count: featureCount, selected: _filter == NavFilter.features, onTap: () => setState(() => _filter = NavFilter.features)),
+                        _NavTile(icon: Icons.design_services_outlined, label: 'Changes', count: changeCount, selected: _filter == NavFilter.changes, onTap: () => setState(() => _filter = NavFilter.changes)),
+                        _NavTile(icon: Icons.auto_awesome_outlined, label: 'AI Summary', count: _currentAiFeatures.length + _currentAiBugs.length, selected: _filter == NavFilter.aiSummary, onTap: () => setState(() => _filter = NavFilter.aiSummary)),
 
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-                        child: Container(height: 1, color: cs.onSurface.withValues(alpha: 0.08)),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+                          child: Container(height: 1, color: cs.onSurface.withValues(alpha: 0.08)),
+                        ),
+                        const _SidebarSectionLabel('Media & Links'),
+                        _NavTile(icon: Icons.photo_outlined, label: 'Photos', count: photoCount, selected: _filter == NavFilter.photos, onTap: () => setState(() => _filter = NavFilter.photos)),
+                        _NavTile(icon: Icons.videocam_outlined, label: 'Videos', count: videoCount, selected: _filter == NavFilter.videos, onTap: () => setState(() => _filter = NavFilter.videos)),
+                        _NavTile(icon: Icons.link_rounded, label: 'Links', count: null, selected: _filter == NavFilter.links, onTap: () => setState(() => _filter = NavFilter.links)),
+                        ],
                       ),
-                      const _SidebarSectionLabel('Media & Links'),
-                      _NavTile(icon: Icons.photo_outlined, label: 'Photos', count: photoCount, selected: _filter == NavFilter.photos, onTap: () => setState(() => _filter = NavFilter.photos)),
-                      _NavTile(icon: Icons.videocam_outlined, label: 'Videos', count: videoCount, selected: _filter == NavFilter.videos, onTap: () => setState(() => _filter = NavFilter.videos)),
-                      _NavTile(icon: Icons.link_rounded, label: 'Links', count: null, selected: _filter == NavFilter.links, onTap: () => setState(() => _filter = NavFilter.links)),
-                      ],
                     ),
                   ),
                 ),
@@ -3146,13 +3303,19 @@ ${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
 }
 
 class _AppIconPainter extends CustomPainter {
+  final Color primaryColor;
+  _AppIconPainter({required this.primaryColor});
+
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width / 128.0;
     final rect = Offset.zero & size;
+    final darker = HSLColor.fromColor(primaryColor)
+        .withLightness((HSLColor.fromColor(primaryColor).lightness - 0.16).clamp(0.15, 0.85))
+        .toColor();
     final bgPaint = Paint()
-      ..shader = const LinearGradient(
-        colors: [Color(0xFF62A0EA), Color(0xFF1C71D8)],
+      ..shader = LinearGradient(
+        colors: [primaryColor, darker],
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
       ).createShader(rect);
@@ -3176,7 +3339,237 @@ class _AppIconPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _AppIconPainter oldDelegate) => oldDelegate.primaryColor != primaryColor;
+}
+
+class _HsvColorPicker extends StatefulWidget {
+  final Color color;
+  final bool isCustom;
+  final ValueChanged<Color> onChanged;
+  final ValueChanged<Color> onChangeEnd;
+  final VoidCallback onAutoFromPfp;
+
+  const _HsvColorPicker({
+    required this.color,
+    required this.isCustom,
+    required this.onChanged,
+    required this.onChangeEnd,
+    required this.onAutoFromPfp,
+  });
+
+  @override
+  State<_HsvColorPicker> createState() => _HsvColorPickerState();
+}
+
+class _HsvColorPickerState extends State<_HsvColorPicker> {
+  late HSVColor _hsv;
+
+  @override
+  void initState() {
+    super.initState();
+    _hsv = HSVColor.fromColor(widget.color);
+  }
+
+  @override
+  void didUpdateWidget(covariant _HsvColorPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.color != widget.color && !widget.isCustom) {
+      _hsv = HSVColor.fromColor(widget.color);
+    }
+  }
+
+  void _updateSv(Offset pos, Size size, {bool end = false}) {
+    final s = (pos.dx / size.width).clamp(0.0, 1.0);
+    final v = (1.0 - pos.dy / size.height).clamp(0.0, 1.0);
+    setState(() => _hsv = _hsv.withSaturation(s).withValue(v));
+    final c = _hsv.toColor();
+    widget.onChanged(c);
+    if (end) widget.onChangeEnd(c);
+  }
+
+  void _updateHue(Offset pos, Size size, {bool end = false}) {
+    final h = ((pos.dx / size.width).clamp(0.0, 1.0)) * 360.0;
+    setState(() => _hsv = _hsv.withHue(h));
+    final c = _hsv.toColor();
+    widget.onChanged(c);
+    if (end) widget.onChangeEnd(c);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final curColor = _hsv.toColor();
+    final hex = '#${curColor.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 24,
+              height: 24,
+              decoration: BoxDecoration(
+                color: curColor,
+                shape: BoxShape.circle,
+                border: Border.all(color: cs.onSurface.withValues(alpha: 0.25)),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Theme Color', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                  Text(
+                    widget.isCustom ? 'Custom ($hex)' : 'Auto from Group/Channel PFP ($hex)',
+                    style: TextStyle(fontSize: 11.5, color: cs.onSurface.withValues(alpha: 0.65)),
+                  ),
+                ],
+              ),
+            ),
+            if (widget.isCustom)
+              FilledButton.tonal(
+                onPressed: widget.onAutoFromPfp,
+                child: const Text('Auto from PFP'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const svHeight = 140.0;
+            final width = constraints.maxWidth;
+            final svSize = Size(width, svHeight);
+            final px = _hsv.saturation * width;
+            final py = (1.0 - _hsv.value) * svHeight;
+            return GestureDetector(
+              onPanDown: (d) => _updateSv(d.localPosition, svSize),
+              onPanUpdate: (d) => _updateSv(d.localPosition, svSize),
+              onPanEnd: (_) => widget.onChangeEnd(_hsv.toColor()),
+              onTapUp: (d) => _updateSv(d.localPosition, svSize, end: true),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: SizedBox(
+                  width: width,
+                  height: svHeight,
+                  child: Stack(
+                    children: [
+                      CustomPaint(
+                        size: svSize,
+                        painter: _SvBoxPainter(hue: _hsv.hue),
+                      ),
+                      Positioned(
+                        left: (px - 9).clamp(0.0, width - 18),
+                        top: (py - 9).clamp(0.0, svHeight - 18),
+                        child: Container(
+                          width: 18,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            color: curColor,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2.5),
+                            boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 4)],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const hueHeight = 20.0;
+            final width = constraints.maxWidth;
+            final hueSize = Size(width, hueHeight);
+            final hx = (_hsv.hue / 360.0) * width;
+            return GestureDetector(
+              onPanDown: (d) => _updateHue(d.localPosition, hueSize),
+              onPanUpdate: (d) => _updateHue(d.localPosition, hueSize),
+              onPanEnd: (_) => widget.onChangeEnd(_hsv.toColor()),
+              onTapUp: (d) => _updateHue(d.localPosition, hueSize, end: true),
+              child: SizedBox(
+                width: width,
+                height: hueHeight,
+                child: Stack(
+                  alignment: Alignment.centerLeft,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: Container(
+                        width: width,
+                        height: 12,
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              Color(0xFFFF0000),
+                              Color(0xFFFFFF00),
+                              Color(0xFF00FF00),
+                              Color(0xFF00FFFF),
+                              Color(0xFF0000FF),
+                              Color(0xFFFF00FF),
+                              Color(0xFFFF0000),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: (hx - 9).clamp(0.0, width - 18),
+                      child: Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: HSVColor.fromAHSV(1.0, _hsv.hue, 1.0, 1.0).toColor(),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2.5),
+                          boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 4)],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _SvBoxPainter extends CustomPainter {
+  final double hue;
+  _SvBoxPainter({required this.hue});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final hueColor = HSVColor.fromAHSV(1.0, hue, 1.0, 1.0).toColor();
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          colors: [Colors.white, hueColor],
+        ).createShader(rect),
+    );
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Colors.transparent, Colors.black],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SvBoxPainter oldDelegate) => oldDelegate.hue != hue;
 }
 
 class _VideoPreviewDialog extends StatefulWidget {
@@ -3588,7 +3981,7 @@ class _NavTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 3),
+      padding: const EdgeInsets.only(bottom: 2),
       child: Material(
         color: selected ? cs.primary.withValues(alpha: 0.16) : Colors.transparent,
         borderRadius: BorderRadius.circular(10),
@@ -3596,7 +3989,7 @@ class _NavTile extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
             child: Row(
               children: [
                 Icon(icon, size: 18, color: selected ? cs.primary : cs.onSurface.withValues(alpha: 0.75)),
