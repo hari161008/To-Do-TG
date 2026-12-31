@@ -116,6 +116,22 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
   ThemeMode _themeMode = ThemeMode.dark;
   Color? _pfpAccentColor;
   Color? _customColor = kPaths.customThemeColor != null ? Color(kPaths.customThemeColor!) : null;
+  String? _lastTitleBarKey;
+
+  String _toHex(Color c) =>
+      '#${c.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+
+  void _syncTitleBarColor(Color bg, Color fg) {
+    final key = '${_toHex(bg)}|${_toHex(fg)}';
+    if (_lastTitleBarKey == key) return;
+    _lastTitleBarKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      const MethodChannel('my_tg_todo_list/clipboard').invokeMethod('setTitleBarColor', {
+        'bg': _toHex(bg),
+        'fg': _toHex(fg),
+      }).catchError((_) {});
+    });
+  }
 
   void _toggleTheme() {
     setState(() {
@@ -164,6 +180,12 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
     final lightSurface = Color.alphaBlend(primaryLight.withValues(alpha: 0.03), const Color(0xFFFFFFFF));
     final lightHigh = Color.alphaBlend(primaryLight.withValues(alpha: 0.15), const Color(0xFFE6E8EE));
 
+    final isDark = _themeMode == ThemeMode.dark;
+    _syncTitleBarColor(
+      isDark ? darkLow : lightLow,
+      isDark ? const Color(0xFFF3F3F5) : const Color(0xFF1F2328),
+    );
+
     final darkTheme = ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
@@ -185,12 +207,21 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
         color: darkSurface,
         elevation: 0,
         margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: darkSurface,
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      ),
+      switchTheme: SwitchThemeData(
+        overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        thumbColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected) ? onPrimaryDark : const Color(0xFF9E9EA8)),
+        trackColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected) ? primaryDark : darkHigh),
       ),
     );
 
@@ -215,12 +246,21 @@ class _MyTgTodoAppState extends State<MyTgTodoApp> {
         color: lightSurface,
         elevation: 0,
         margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: lightSurface,
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      ),
+      switchTheme: SwitchThemeData(
+        overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        thumbColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected) ? onPrimaryLight : const Color(0xFF6B7280)),
+        trackColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected) ? primaryLight : lightHigh),
       ),
     );
 

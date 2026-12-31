@@ -14,6 +14,9 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+static GtkCssProvider* g_header_css = nullptr;
+static GtkWidget* g_header_bar = nullptr;
+
 // Called when Dart invokes my_tg_todo_list/clipboard.
 static void clipboard_get_file_cb(GtkClipboard* clipboard,
                                   GtkSelectionData* selection_data,
@@ -42,6 +45,34 @@ static void clipboard_method_call_cb(FlMethodChannel* channel,
                                      gpointer user_data) {
   const gchar* method = fl_method_call_get_name(method_call);
   FlValue* args = fl_method_call_get_args(method_call);
+
+  if (g_strcmp0(method, "setTitleBarColor") == 0) {
+    FlValue* bg_val =
+        (args && fl_value_get_type(args) == FL_VALUE_TYPE_MAP)
+            ? fl_value_lookup_string(args, "bg")
+            : nullptr;
+    FlValue* fg_val =
+        (args && fl_value_get_type(args) == FL_VALUE_TYPE_MAP)
+            ? fl_value_lookup_string(args, "fg")
+            : nullptr;
+    if (bg_val && fg_val &&
+        fl_value_get_type(bg_val) == FL_VALUE_TYPE_STRING &&
+        fl_value_get_type(fg_val) == FL_VALUE_TYPE_STRING &&
+        g_header_css != nullptr) {
+      const gchar* bg = fl_value_get_string(bg_val);
+      const gchar* fg = fl_value_get_string(fg_val);
+      g_autofree gchar* css = g_strdup_printf(
+          "headerbar { background-color: %s; background-image: none; color: %s; "
+          "border-bottom: none; box-shadow: none; } "
+          "headerbar .title, headerbar button, headerbar label { color: %s; }",
+          bg, fg, fg);
+      gtk_css_provider_load_from_data(g_header_css, css, -1, nullptr);
+    }
+    g_autoptr(FlValue) ok = fl_value_new_bool(TRUE);
+    fl_method_call_respond_success(method_call, ok, nullptr);
+    return;
+  }
+
   FlValue* path_val =
       (args && fl_value_get_type(args) == FL_VALUE_TYPE_MAP)
           ? fl_value_lookup_string(args, "path")
@@ -131,10 +162,17 @@ static void my_application_activate(GApplication* application) {
 #endif
   if (use_header_bar) {
     GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
-    gtk_widget_show(GTK_WIDGET(header_bar));
+    g_header_bar = GTK_WIDGET(header_bar);
+    gtk_widget_show(g_header_bar);
     gtk_header_bar_set_title(header_bar, "To Do TG");
     gtk_header_bar_set_show_close_button(header_bar, TRUE);
-    gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
+    gtk_window_set_titlebar(window, g_header_bar);
+    if (g_header_css == nullptr) {
+      g_header_css = gtk_css_provider_new();
+      gtk_style_context_add_provider_for_screen(
+          gtk_window_get_screen(window), GTK_STYLE_PROVIDER(g_header_css),
+          GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
   } else {
     gtk_window_set_title(window, "To Do TG");
   }
