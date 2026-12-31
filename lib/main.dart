@@ -1304,32 +1304,127 @@ Keywords=telegram;todo;tasks;
       ..sort((a, b) => (b['id'] as int).compareTo(a['id'] as int));
   }
 
-  void _openLightbox(String imagePath) {
+  static const _mediaClipboard = MethodChannel('my_tg_todo_list/clipboard');
+
+  Future<void> _copyImageToClipboard(String imagePath) async {
+    try {
+      await _mediaClipboard.invokeMethod('copyImage', {'path': imagePath});
+      _toast('Image copied to clipboard');
+    } catch (e) {
+      _toast('Could not copy image: $e');
+    }
+  }
+
+  Future<void> _copyFileToClipboard(String filePath, {String label = 'Video'}) async {
+    try {
+      await _mediaClipboard.invokeMethod('copyFile', {'path': filePath});
+      _toast('$label copied to clipboard');
+    } catch (e) {
+      _toast('Could not copy $label: $e');
+    }
+  }
+
+  String _formatMsgCopy(int id, String? body) {
+    final trimmed = (body ?? '').trim();
+    return trimmed.isEmpty ? '#$id' : '#$id\n$trimmed';
+  }
+
+  void _openLightbox(String imagePath, {String? copyText, String? copyLabel}) {
     final file = File(imagePath);
+    final fileName = imagePath.split('/').last;
     showDialog<void>(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.88),
       builder: (ctx) => Dialog(
-        backgroundColor: Colors.black87,
+        backgroundColor: const Color(0xFF141418),
         insetPadding: const EdgeInsets.all(24),
-        child: Stack(
-          alignment: Alignment.topRight,
-          children: [
-            InteractiveViewer(
-              child: Image.file(file, fit: BoxFit.contain),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: IconButton.filled(
-                onPressed: () => Navigator.pop(ctx),
-                icon: const Icon(Icons.close),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1120, maxHeight: 820),
+          child: Column(
+            children: [
+              Container(
+                color: const Color(0xFF1C1C22),
+                padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
+                child: Row(
+                  children: [
+                    const Icon(Icons.image_outlined, size: 18, color: Colors.white70),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        copyLabel != null && copyLabel.isNotEmpty ? '$copyLabel • $fileName' : fileName,
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => _copyImageToClipboard(imagePath),
+                      icon: const Icon(Icons.copy_rounded, size: 15),
+                      label: const Text('Copy Image'),
+                    ),
+                    const SizedBox(width: 6),
+                    IconButton(
+                      tooltip: 'Open externally',
+                      onPressed: () => _openExternal(imagePath),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 18, color: Colors.white70),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded, color: Colors.white),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+              Expanded(
+                child: Container(
+                  color: Colors.black,
+                  width: double.infinity,
+                  child: InteractiveViewer(
+                    minScale: 0.5,
+                    maxScale: 5.0,
+                    child: Center(
+                      child: Image.file(file, fit: BoxFit.contain),
+                    ),
+                  ),
+                ),
+              ),
+              Container(
+                width: double.infinity,
+                color: const Color(0xFF1C1C22),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: const Text(
+                  'Scroll or pinch to zoom • Drag to pan',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 11.5, color: Colors.white54),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     ).then((_) {
       FileImage(file).evict();
     });
+  }
+
+  void _openVideoPreview(String videoPath, {String? copyText, String? copyLabel}) {
+    if (!File(videoPath).existsSync()) {
+      _toast('Video file not found.');
+      return;
+    }
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.88),
+      builder: (ctx) => _VideoPreviewDialog(
+        videoPath: videoPath,
+        copyText: copyText,
+        copyLabel: copyLabel,
+        onCopy: () => _copyFileToClipboard(videoPath, label: 'Video'),
+        onOpenExternal: () => _openExternal(videoPath),
+      ),
+    );
   }
 
   Future<void> _openExternal(String path) async {
@@ -1640,7 +1735,7 @@ Keywords=telegram;todo;tasks;
     }
   }
 
-  Widget _buildMediaList(List<dynamic> mediaList) {
+  Widget _buildMediaList(List<dynamic> mediaList, {String? copyText, String? copyLabel}) {
     if (mediaList.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 8, bottom: 4),
@@ -1654,15 +1749,39 @@ Keywords=telegram;todo;tasks;
             final path = (item['path'] ?? '').toString();
             final thumb = (item['thumb'] ?? path).toString();
             if (thumb.isEmpty || !File(thumb).existsSync()) return const SizedBox.shrink();
-            return GestureDetector(
-              onTap: () => _openLightbox(File(path).existsSync() ? path : thumb),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 280, maxWidth: 420),
-                  child: Image.file(File(thumb), fit: BoxFit.contain, cacheWidth: 640),
+            final fullPath = File(path).existsSync() ? path : thumb;
+            return Stack(
+              children: [
+                GestureDetector(
+                  onTap: () => _openLightbox(fullPath, copyText: copyText, copyLabel: copyLabel),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 280, maxWidth: 420),
+                      child: Image.file(File(thumb), fit: BoxFit.contain, cacheWidth: 640),
+                    ),
+                  ),
                 ),
-              ),
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: Tooltip(
+                    message: 'Copy image',
+                    child: Material(
+                      color: Colors.black.withValues(alpha: 0.62),
+                      borderRadius: BorderRadius.circular(8),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => _copyImageToClipboard(fullPath),
+                        child: const Padding(
+                          padding: EdgeInsets.all(6),
+                          child: Icon(Icons.copy_rounded, size: 15, color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             );
           }
           if (kind == 'video') {
@@ -1670,7 +1789,9 @@ Keywords=telegram;todo;tasks;
             final thumb = (item['thumb'] ?? '').toString();
             final dur = (item['duration'] ?? '').toString();
             return InkWell(
-              onTap: path.isNotEmpty ? () => _openExternal(path) : null,
+              onTap: path.isNotEmpty
+                  ? () => _openVideoPreview(path, copyText: copyText, copyLabel: copyLabel)
+                  : null,
               borderRadius: BorderRadius.circular(10),
               child: Container(
                 padding: const EdgeInsets.all(10),
@@ -1682,9 +1803,22 @@ Keywords=telegram;todo;tasks;
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (thumb.isNotEmpty && File(thumb).existsSync())
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Image.file(File(thumb), width: 72, height: 72, fit: BoxFit.cover, cacheWidth: 144, cacheHeight: 144),
+                      Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.file(File(thumb), width: 72, height: 72, fit: BoxFit.cover, cacheWidth: 144, cacheHeight: 144),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.55),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.play_arrow_rounded, size: 22, color: Colors.white),
+                          ),
+                        ],
                       )
                     else
                       const Icon(Icons.play_circle_fill_rounded, size: 42),
@@ -1695,9 +1829,18 @@ Keywords=telegram;todo;tasks;
                         const Text('Video Attachment', style: TextStyle(fontWeight: FontWeight.w600)),
                         if (dur.isNotEmpty) Text('Duration: $dur', style: const TextStyle(fontSize: 12)),
                         const SizedBox(height: 4),
-                        Text('Click to play', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.primary)),
+                        Text('Click to preview', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.primary)),
                       ],
                     ),
+                    if (path.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Copy video',
+                        onPressed: () => _copyFileToClipboard(path, label: 'Video'),
+                        icon: Icon(Icons.copy_rounded, size: 16, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.65)),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1883,13 +2026,21 @@ Keywords=telegram;todo;tasks;
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text('Forwarded from ${fwd['from_name']}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: cs.primary)),
-                            _buildMediaList(List<dynamic>.from(fwd['media'] ?? [])),
+                            _buildMediaList(
+                              List<dynamic>.from(fwd['media'] ?? []),
+                              copyText: _formatMsgCopy(id, fwd['plain_text']?.toString()),
+                              copyLabel: '#$id',
+                            ),
                             if ((fwd['plain_text'] ?? '').toString().isNotEmpty)
                               _buildHighlightedText(fwd['plain_text'].toString(), cs, fontSize: 13.5, height: 1.45),
                           ],
                         ),
                       ),
-                    _buildMediaList(List<dynamic>.from(m['media'] ?? [])),
+                    _buildMediaList(
+                      List<dynamic>.from(m['media'] ?? []),
+                      copyText: _formatMsgCopy(id, text),
+                      copyLabel: '#$id',
+                    ),
                     if (text.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
@@ -2653,7 +2804,12 @@ ${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
                                 item.summary,
                                 style: TextStyle(fontSize: 13.5, height: 1.5, color: cs.onSurface.withValues(alpha: 0.9)),
                               ),
-                              if (mediaItems.isNotEmpty) _buildMediaList(mediaItems),
+                              if (mediaItems.isNotEmpty)
+                                _buildMediaList(
+                                  mediaItems,
+                                  copyText: '${item.title} (${item.ids.join(', ')})\n${item.summary}',
+                                  copyLabel: item.title,
+                                ),
                               const SizedBox(height: 10),
                               Wrap(
                                 spacing: 8,
@@ -2719,6 +2875,314 @@ ${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
                 ),
         ),
       ],
+    );
+  }
+}
+
+class _VideoPreviewDialog extends StatefulWidget {
+  final String videoPath;
+  final String? copyText;
+  final String? copyLabel;
+  final VoidCallback? onCopy;
+  final VoidCallback onOpenExternal;
+
+  const _VideoPreviewDialog({
+    required this.videoPath,
+    this.copyText,
+    this.copyLabel,
+    this.onCopy,
+    required this.onOpenExternal,
+  });
+
+  @override
+  State<_VideoPreviewDialog> createState() => _VideoPreviewDialogState();
+}
+
+class _VideoPreviewDialogState extends State<_VideoPreviewDialog> {
+  Process? _ffmpegProc;
+  Process? _audioProc;
+  Timer? _posTimer;
+  Uint8List? _frameBytes;
+  Duration _duration = Duration.zero;
+  Duration _position = Duration.zero;
+  bool _playing = false;
+  bool _muted = false;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _initAndPlay();
+  }
+
+  Future<void> _initAndPlay() async {
+    try {
+      final probe = await Process.run('ffprobe', [
+        '-v', 'error',
+        '-show_entries', 'format=duration',
+        '-of', 'default=noprint_wrappers=1:nokey=1',
+        widget.videoPath,
+      ]);
+      final secs = double.tryParse(probe.stdout.toString().trim()) ?? 0;
+      if (mounted && secs > 0) {
+        _duration = Duration(milliseconds: (secs * 1000).round());
+      }
+      if (mounted) await _startAt(Duration.zero);
+    } catch (e) {
+      if (mounted) setState(() { _error = e.toString(); _loading = false; });
+    }
+  }
+
+  Future<void> _stopProcesses() async {
+    _posTimer?.cancel();
+    _posTimer = null;
+    _ffmpegProc?.kill();
+    _ffmpegProc = null;
+    _audioProc?.kill();
+    _audioProc = null;
+  }
+
+  Future<void> _startAt(Duration start) async {
+    await _stopProcesses();
+    if (!mounted) return;
+    final startSec = (start.inMilliseconds / 1000.0).toStringAsFixed(2);
+    setState(() {
+      _position = start;
+      _playing = true;
+      _loading = _frameBytes == null;
+      _error = null;
+    });
+
+    final ff = await Process.start('ffmpeg', [
+      '-v', 'error',
+      '-re',
+      '-ss', startSec,
+      '-i', widget.videoPath,
+      '-vf', "fps=24,scale='min(960,iw)':-2",
+      '-q:v', '4',
+      '-f', 'image2pipe',
+      '-vcodec', 'mjpeg',
+      '-',
+    ]);
+    _ffmpegProc = ff;
+
+    if (!_muted) {
+      _audioProc = await Process.start('mpv', [
+        '--no-video',
+        '--no-terminal',
+        '--really-quiet',
+        '--start=$startSec',
+        widget.videoPath,
+      ]);
+    }
+
+    final buf = <int>[];
+    ff.stdout.listen((chunk) {
+      if (!mounted || _ffmpegProc != ff) return;
+      buf.addAll(chunk);
+      while (true) {
+        final soi = _findMarker(buf, 0xFF, 0xD8, 0);
+        if (soi == -1) {
+          if (buf.length > 1) buf.removeRange(0, buf.length - 1);
+          break;
+        }
+        if (soi > 0) buf.removeRange(0, soi);
+        final eoi = _findMarker(buf, 0xFF, 0xD9, 2);
+        if (eoi == -1) break;
+        final frame = Uint8List.fromList(buf.sublist(0, eoi + 2));
+        buf.removeRange(0, eoi + 2);
+        if (mounted) {
+          setState(() {
+            _frameBytes = frame;
+            _loading = false;
+          });
+        }
+      }
+    });
+
+    ff.exitCode.then((_) {
+      if (mounted && _ffmpegProc == ff) {
+        _posTimer?.cancel();
+        _audioProc?.kill();
+        _audioProc = null;
+        setState(() => _playing = false);
+      }
+    });
+
+    _posTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (!mounted || !_playing) return;
+      setState(() {
+        _position += const Duration(milliseconds: 250);
+        if (_duration > Duration.zero && _position >= _duration) {
+          _position = _duration;
+        }
+      });
+    });
+  }
+
+  int _findMarker(List<int> data, int b1, int b2, int start) {
+    for (int i = start; i < data.length - 1; i++) {
+      if (data[i] == b1 && data[i + 1] == b2) return i;
+    }
+    return -1;
+  }
+
+  Future<void> _togglePlay() async {
+    if (_playing) {
+      await _stopProcesses();
+      if (mounted) setState(() => _playing = false);
+    } else {
+      final resumeAt = (_duration > Duration.zero && _position >= _duration) ? Duration.zero : _position;
+      await _startAt(resumeAt);
+    }
+  }
+
+  Future<void> _toggleMute() async {
+    setState(() => _muted = !_muted);
+    if (_muted) {
+      _audioProc?.kill();
+      _audioProc = null;
+    } else if (_playing) {
+      await _startAt(_position);
+    }
+  }
+
+  @override
+  void dispose() {
+    _posTimer?.cancel();
+    _ffmpegProc?.kill();
+    _audioProc?.kill();
+    super.dispose();
+  }
+
+  String _fmtDur(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fileName = widget.videoPath.split('/').last;
+    final maxMs = _duration.inMilliseconds > 0 ? _duration.inMilliseconds.toDouble() : 1.0;
+    final curMs = _position.inMilliseconds.clamp(0, maxMs.toInt()).toDouble();
+
+    return Dialog(
+      backgroundColor: const Color(0xFF141418),
+      insetPadding: const EdgeInsets.all(24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1080, maxHeight: 760),
+        child: Column(
+          children: [
+            Container(
+              color: const Color(0xFF1C1C22),
+              padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
+              child: Row(
+                children: [
+                  const Icon(Icons.videocam_outlined, size: 18, color: Colors.white70),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      widget.copyLabel != null && widget.copyLabel!.isNotEmpty
+                          ? '${widget.copyLabel} • $fileName'
+                          : fileName,
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (widget.onCopy != null) ...[
+                    FilledButton.tonalIcon(
+                      onPressed: widget.onCopy,
+                      icon: const Icon(Icons.copy_rounded, size: 15),
+                      label: const Text('Copy Video'),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  IconButton(
+                    tooltip: 'Open externally',
+                    onPressed: widget.onOpenExternal,
+                    icon: const Icon(Icons.open_in_new_rounded, size: 18, color: Colors.white70),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded, color: Colors.white),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Container(
+                color: Colors.black,
+                width: double.infinity,
+                child: _error != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text('Could not play video: $_error', style: const TextStyle(color: Colors.white70)),
+                        ),
+                      )
+                    : _loading && _frameBytes == null
+                        ? const Center(child: CircularProgressIndicator())
+                        : GestureDetector(
+                            onTap: _togglePlay,
+                            child: Center(
+                              child: _frameBytes != null
+                                  ? Image.memory(_frameBytes!, gaplessPlayback: true, fit: BoxFit.contain)
+                                  : const SizedBox.shrink(),
+                            ),
+                          ),
+              ),
+            ),
+            Container(
+              color: const Color(0xFF1C1C22),
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_duration > Duration.zero)
+                    SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 3,
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                      ),
+                      child: Slider(
+                        value: curMs,
+                        max: maxMs,
+                        onChanged: (v) => setState(() => _position = Duration(milliseconds: v.round())),
+                        onChangeEnd: (v) => _startAt(Duration(milliseconds: v.round())),
+                      ),
+                    ),
+                  Row(
+                    children: [
+                      IconButton(
+                        tooltip: _playing ? 'Pause' : 'Play',
+                        onPressed: _togglePlay,
+                        icon: Icon(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white),
+                      ),
+                      Text(
+                        _duration > Duration.zero
+                            ? '${_fmtDur(_position)} / ${_fmtDur(_duration)}'
+                            : _fmtDur(_position),
+                        style: const TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: _muted ? 'Unmute' : 'Mute',
+                        onPressed: _toggleMute,
+                        icon: Icon(_muted ? Icons.volume_off_rounded : Icons.volume_up_rounded, color: Colors.white70, size: 20),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

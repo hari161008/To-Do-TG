@@ -14,6 +14,93 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+// Called when Dart invokes my_tg_todo_list/clipboard.
+static void clipboard_get_file_cb(GtkClipboard* clipboard,
+                                  GtkSelectionData* selection_data,
+                                  guint info,
+                                  gpointer user_data) {
+  const gchar* uri = static_cast<const gchar*>(user_data);
+  if (info == 1) {
+    g_autofree gchar* gnome_data = g_strdup_printf("copy\n%s", uri);
+    gtk_selection_data_set(
+        selection_data,
+        gdk_atom_intern_static_string("x-special/gnome-copied-files"), 8,
+        reinterpret_cast<const guchar*>(gnome_data), strlen(gnome_data));
+  } else {
+    gchar* uris[] = {const_cast<gchar*>(uri), nullptr};
+    gtk_selection_data_set_uris(selection_data, uris);
+  }
+}
+
+static void clipboard_clear_file_cb(GtkClipboard* clipboard,
+                                    gpointer user_data) {
+  g_free(user_data);
+}
+
+static void clipboard_method_call_cb(FlMethodChannel* channel,
+                                     FlMethodCall* method_call,
+                                     gpointer user_data) {
+  const gchar* method = fl_method_call_get_name(method_call);
+  FlValue* args = fl_method_call_get_args(method_call);
+  FlValue* path_val =
+      (args && fl_value_get_type(args) == FL_VALUE_TYPE_MAP)
+          ? fl_value_lookup_string(args, "path")
+          : nullptr;
+  if (!path_val || fl_value_get_type(path_val) != FL_VALUE_TYPE_STRING) {
+    fl_method_call_respond_error(method_call, "BAD_ARGS", "Missing path",
+                                 nullptr, nullptr);
+    return;
+  }
+  const gchar* path = fl_value_get_string(path_val);
+  GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+
+  if (g_strcmp0(method, "copyImage") == 0) {
+    g_autoptr(GError) err = nullptr;
+    g_autoptr(GdkPixbuf) pixbuf = gdk_pixbuf_new_from_file(path, &err);
+    if (!pixbuf) {
+      fl_method_call_respond_error(
+          method_call, "IMAGE_ERR",
+          err ? err->message : "Failed to load image", nullptr, nullptr);
+      return;
+    }
+    gtk_clipboard_set_image(cb, pixbuf);
+    gtk_clipboard_store(cb);
+    g_autoptr(FlValue) ok = fl_value_new_bool(TRUE);
+    fl_method_call_respond_success(method_call, ok, nullptr);
+    return;
+  }
+
+  if (g_strcmp0(method, "copyFile") == 0) {
+    g_autoptr(GError) err = nullptr;
+    gchar* uri = g_filename_to_uri(path, nullptr, &err);
+    if (!uri) {
+      fl_method_call_respond_error(
+          method_call, "URI_ERR",
+          err ? err->message : "Failed to convert path to URI", nullptr,
+          nullptr);
+      return;
+    }
+    GtkTargetEntry targets[] = {
+        {const_cast<gchar*>("text/uri-list"), 0, 0},
+        {const_cast<gchar*>("x-special/gnome-copied-files"), 0, 1},
+    };
+    if (!gtk_clipboard_set_with_data(cb, targets, 2, clipboard_get_file_cb,
+                                     clipboard_clear_file_cb, uri)) {
+      g_free(uri);
+      fl_method_call_respond_error(method_call, "CLIP_ERR",
+                                   "Failed to set clipboard file", nullptr,
+                                   nullptr);
+      return;
+    }
+    gtk_clipboard_store(cb);
+    g_autoptr(FlValue) ok = fl_value_new_bool(TRUE);
+    fl_method_call_respond_success(method_call, ok, nullptr);
+    return;
+  }
+
+  fl_method_call_respond_not_implemented(method_call, nullptr);
+}
+
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
@@ -75,6 +162,13 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+
+  g_autoptr(FlStandardMethodCodec) clip_codec = fl_standard_method_codec_new();
+  FlMethodChannel* clip_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "my_tg_todo_list/clipboard", FL_METHOD_CODEC(clip_codec));
+  fl_method_channel_set_method_call_handler(
+      clip_channel, clipboard_method_call_cb, nullptr, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
