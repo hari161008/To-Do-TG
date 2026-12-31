@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 34" width="180" height="34">
+  <rect width="180" height="34" rx="17" fill="#1C71D8"/>
+  <path d="M24 11v10m0 0l-4-4m4 4l4-4M17 24h14" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="102" y="22" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif" font-size="13.5" font-weight="700" fill="#FFFFFF">Download AppImage</text>
+</svg>

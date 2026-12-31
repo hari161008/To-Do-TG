@@ -577,14 +577,8 @@ class _TodoHomePageState extends State<TodoHomePage> {
                         final iconDir = Directory('$home/.local/share/icons/hicolor/scalable/apps');
                         await iconDir.create(recursive: true);
                         await File('${iconDir.path}/my_tg_todo_list.svg').writeAsString('''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#62A0EA"/>
-      <stop offset="100%" stop-color="#1C71D8"/>
-    </linearGradient>
-  </defs>
-  <rect width="128" height="128" rx="30" fill="url(#g)"/>
-  <path d="M35 46l7 7 14-14M66 46h28M35 68l7 7 14-14M66 68h28M35 90h59" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="128" height="128" rx="30" fill="#1C71D8"/>
+  <path d="M32 44h64M32 64h64M32 84h42" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
 ''');
 
@@ -3350,15 +3344,7 @@ class _AppIconPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final s = size.width / 128.0;
     final rect = Offset.zero & size;
-    final darker = HSLColor.fromColor(primaryColor)
-        .withLightness((HSLColor.fromColor(primaryColor).lightness - 0.16).clamp(0.15, 0.85))
-        .toColor();
-    final bgPaint = Paint()
-      ..shader = LinearGradient(
-        colors: [primaryColor, darker],
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-      ).createShader(rect);
+    final bgPaint = Paint()..color = primaryColor;
     canvas.drawRRect(RRect.fromRectAndRadius(rect, Radius.circular(30 * s)), bgPaint);
 
     final stroke = Paint()

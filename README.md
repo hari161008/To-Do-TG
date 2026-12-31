@@ -1,71 +1,98 @@
 <div align="center">
 
-<img src="docs/icon.svg" width="88" height="88" alt="To Do TG Logo" />
+<img alt="To Do TG" src="docs/readme/banner.svg" width="100%" />
 
-# To Do TG
+<br/><br/>
 
-**Turn any Telegram group, channel, or forum topic into a clean, searchable Linux desktop To-Do & bug tracker.**
+<p align="center">
+  <a href="#quick-start"><img alt="Download AppImage" src="docs/readme/b-download.svg" height="34" /></a>
+  <img alt="Flutter Desktop" src="docs/readme/b-flutter.svg" height="34" />
+  <img alt="Telethon Sync" src="docs/readme/b-python.svg" height="34" />
+  <img alt="Gemini Hydrogen" src="docs/readme/b-gemini.svg" height="34" />
+  <img alt="Linux x86_64" src="docs/readme/b-linux.svg" height="34" />
+</p>
 
-[![Flutter](https://img.shields.io/badge/Flutter-Linux_Desktop-02569B?style=flat-square&logo=flutter&logoColor=white)](https://flutter.dev)
-[![Python](https://img.shields.io/badge/Telethon-Sync_Bridge-3776AB?style=flat-square&logo=python&logoColor=white)](https://docs.telethon.dev)
-[![Gemini](https://img.shields.io/badge/Gemini-AI_Summary-4285F4?style=flat-square&logo=googlegemini&logoColor=white)](https://ai.google.dev)
-[![Platform](https://img.shields.io/badge/Platform-Linux_x86__64_AppImage-FCC624?style=flat-square&logo=linux&logoColor=black)](#quick-start)
+<img alt="" src="docs/readme/divider.svg" width="100%" />
 
 </div>
 
----
+## Quick Facts
 
-## Features
+<div align="center">
 
-| Feature | What It Does |
+<table>
+<tr>
+  <td align="center" width="150"><b>App Name</b><br/><sub>To Do TG</sub></td>
+  <td align="center" width="170"><b>Platform</b><br/><sub>Linux Desktop (x86_64)</sub></td>
+  <td align="center" width="170"><b>Sync Engine</b><br/><sub>Telethon (User Session)</sub></td>
+  <td align="center" width="180"><b>AI Summary</b><br/><sub><code>gemini-4-hydrogen</code></sub></td>
+  <td align="center" width="150"><b>Package</b><br/><sub>Portable AppImage</sub></td>
+</tr>
+</table>
+
+</div>
+
+<br/>
+
+<div align="center"><img alt="" src="docs/readme/divider.svg" width="100%" /></div>
+
+<a id="about"></a>
+
+## <img alt="About" src="docs/readme/h-about.svg" width="100%" />
+
+**To Do TG** turns any Telegram group, channel, or forum topic into a fast, structured Linux desktop tracker.
+
+- Paste any `t.me/group`, `t.me/group/topic_id`, `t.me/c/...`, or `@username` link on first launch or in Settings
+- Automatic accent color extraction from your group/channel PFP, tinting surfaces and the GTK3 titlebar (plus a live HSV color picker)
+- All chat data (`messages.json`, `media/`, `telethon.session`, `ai_summary_cache.json`) stays locally in your chosen folder
+
+<br/>
+
+<div align="center"><img alt="" src="docs/readme/divider.svg" width="100%" /></div>
+
+<a id="features"></a>
+
+## <img alt="Features" src="docs/readme/h-features.svg" width="100%" />
+
+| Category | Capabilities |
 | :--- | :--- |
-| **Any Group, Channel, or Topic** | Paste any `t.me/group`, `t.me/group/topic_id`, `t.me/c/...`, or `@username` link on setup or in Settings. |
-| **Two-Way Sync & Edit Tracking** | Syncs new messages, message edits, reactions, and media; supports pinning, custom tagging, archiving, and remote Telegram deletion. |
-| **Smart Filtering & `#ID` Search** | Filter by **Bugs**, **Features**, **Changes**, **Pinned**, **Photos**, **Videos**, **Links**, or **Done Archive**, and jump straight to any message by searching `#<number>`. |
-| **AI Summary (Gemini)** | Manually refresh a structured, point-by-point **Features & Bugs** breakdown powered by Gemini (`gemini-4-hydrogen`) with inline media, copy buttons, jump-to-message arrows, and auto-pruning on delete. |
-| **In-App Media Preview & Copy** | Zoom/pan image lightbox and in-app video player (`ffmpeg` + `mpv` audio) with native GTK3 clipboard copy for actual images and video files. |
-| **Dynamic PFP Theming** | Automatically extracts an accent color from your group/channel icon, tints surfaces and the GTK3 titlebar, or lets you pick any color with the Settings HSV picker. |
+| **Telegram Sync** | Fetches new messages, message edits, reactions, and group/channel banner; supports pinning, custom tags, archiving, and remote Telegram deletion. |
+| **Smart Filters & `#ID` Search** | Filter by **Bugs**, **Features**, **Changes**, **Pinned**, **Photos**, **Videos**, **Links**, or **Done Archive**, and search `#<number>` to jump straight to any message. |
+| **AI Summary** | Manual-refresh **Features & Bugs** breakdown using `gemini-4-hydrogen` with full unreduced bullet points, inline media, jump-to-message arrows, and auto-pruning on delete. |
+| **In-App Media & Copy** | Zoom/pan image lightbox and in-app video player (`ffmpeg` + `mpv` audio) with native GTK3 clipboard copy for actual images and video files. |
+| **Dual-Pane Settings** | Balanced two-column desktop layout for Appearance & Theme Picker, Storage, Telegram Link, Gemini API Key, and Clear Data. |
 
----
+<br/>
 
-## Quick Start
+<div align="center"><img alt="" src="docs/readme/divider.svg" width="100%" /></div>
 
-1. Download **`To_Do_TG-x86_64.AppImage`** from Releases.
-2. Make it executable and launch:
+<a id="quick-start"></a>
+
+## <img alt="Quick Start" src="docs/readme/h-install.svg" width="100%" />
+
+1. Download **`To_Do_TG-x86_64.AppImage`** from Releases and run it:
    ```bash
    chmod +x To_Do_TG-x86_64.AppImage
    ./To_Do_TG-x86_64.AppImage
    ```
-3. On first launch:
-   - Choose whether to **Install** to your app menu (with automatic Python/Telethon setup) or **Run Portable**.
-   - Select your **Data Folder** (where messages, media, and cache are stored).
-   - Paste your **Telegram Group, Channel, or Topic link**.
-   - Connect your Telegram account using your `API ID` and `API Hash` from [my.telegram.org](https://my.telegram.org).
-   - *(Optional)* Add your **Gemini API Key** in **Settings** to enable the AI Summary refresh.
+2. On first launch:
+   - Choose **Install** (adds app menu entry & sets up Python Telethon automatically) or **Run Portable**.
+   - Pick your **Data Folder** and paste your **Telegram Group, Channel, or Topic link**.
+   - Sign in with your `API ID` and `API Hash` from [my.telegram.org](https://my.telegram.org).
+   - *(Optional)* Enter your **Gemini API Key** in **Settings** to enable AI Summary refresh.
 
----
+<br/>
 
-## Build from Source
+<div align="center"><img alt="" src="docs/readme/divider.svg" width="100%" /></div>
 
-### Prerequisites
-- Flutter SDK (Linux desktop enabled)
-- `python3` (with `venv`)
-- `ffmpeg` & `mpv` (for in-app video preview)
-- GTK3 development libraries (`gtk+-3.0`)
+<a id="build"></a>
 
-### Build Release & AppImage
+## <img alt="Build from Source" src="docs/readme/h-build.svg" width="100%" />
+
+**Prerequisites:** Flutter SDK (Linux desktop), `python3` (`venv`), `ffmpeg`, `mpv`, and GTK3 dev libraries (`gtk+-3.0`).
+
 ```bash
 ./app_release
 ```
-The portable AppImage is created at:
-```text
-~/Downloads/Linux Release/To_Do_TG-x86_64.AppImage
-```
 
----
-
-## Data & Privacy
-
-- All chat data (`messages.json`, `media/`, `chat_avatar.jpg`, `ai_summary_cache.json`, `telethon.session`) stays locally in your chosen Data Folder.
-- App settings (`data_dir`, `gemini_api_key`, `custom_theme_color`) are stored locally at `~/.config/my_tg_todo_list/settings.json`.
-- `data/` is excluded from Git via `.gitignore`.
+Outputs the portable AppImage to `~/Downloads/Linux Release/To_Do_TG-x86_64.AppImage`.
