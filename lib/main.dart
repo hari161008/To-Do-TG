@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,6 +11,7 @@ class AppPaths {
   late final String pythonBin;
   late final String settingsFile;
   bool hasSavedDataDir = false;
+  String geminiApiKey = '';
 
   AppPaths() {
     final env = Platform.environment;
@@ -53,6 +55,7 @@ class AppPaths {
           dataDir = saved;
           hasSavedDataDir = true;
         }
+        geminiApiKey = (cfg['gemini_api_key'] ?? '').toString().trim();
       } catch (_) {}
     }
 
@@ -61,18 +64,34 @@ class AppPaths {
     pythonBin = File(venvPy).existsSync() ? venvPy : 'python3';
   }
 
+  Future<void> _writeSettings() async {
+    final sf = File(settingsFile);
+    await sf.parent.create(recursive: true);
+    final payload = <String, dynamic>{
+      if (hasSavedDataDir) 'data_dir': dataDir,
+      if (geminiApiKey.isNotEmpty) 'gemini_api_key': geminiApiKey,
+    };
+    await sf.writeAsString(const JsonEncoder.withIndent('  ').convert(payload));
+  }
+
   Future<void> saveDataDir(String newDir) async {
     dataDir = newDir;
     hasSavedDataDir = true;
-    final sf = File(settingsFile);
-    await sf.parent.create(recursive: true);
-    await sf.writeAsString(const JsonEncoder.withIndent('  ').convert({'data_dir': newDir}));
+    await _writeSettings();
+  }
+
+  Future<void> saveGeminiApiKey(String key) async {
+    geminiApiKey = key.trim();
+    await _writeSettings();
   }
 }
 
 final AppPaths kPaths = AppPaths();
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  PaintingBinding.instance.imageCache.maximumSize = 80;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 32 << 20;
   runApp(const MyTgTodoApp());
 }
 
@@ -212,6 +231,42 @@ class _TodoHomePageState extends State<TodoHomePage> {
   bool _batchMode = false;
   final Set<int> _selectedIds = {};
   final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _feedScrollCtrl = ScrollController();
+  final GlobalKey _highlightedCardKey = GlobalKey();
+  int? _highlightedMessageId;
+  Timer? _highlightTimer;
+  int _builtMinIndex = 0;
+  int _builtMaxIndex = 0;
+  List<_AiSummaryItem> _dynamicAiFeatures = [];
+  List<_AiSummaryItem> _dynamicAiBugs = [];
+  bool _aiRefreshing = false;
+  String? _aiLastError;
+  DateTime? _aiLastUpdated;
+
+  List<_AiSummaryItem> _filterActiveAiItems(List<_AiSummaryItem> source) {
+    if (_messages.isEmpty) return source;
+    final activeIds = <String>{
+      for (final m in _messages)
+        if (m['type'] == 'message' && m['id'] != null) '#${m['id']}',
+    };
+    final out = <_AiSummaryItem>[];
+    for (final item in source) {
+      final keptIds = item.ids.where(activeIds.contains).toList();
+      if (keptIds.isNotEmpty) {
+        out.add(
+          keptIds.length == item.ids.length
+              ? item
+              : _AiSummaryItem(title: item.title, summary: item.summary, ids: keptIds),
+        );
+      }
+    }
+    return out;
+  }
+
+  List<_AiSummaryItem> get _currentAiFeatures =>
+      _filterActiveAiItems(_dynamicAiFeatures.isNotEmpty ? _dynamicAiFeatures : _aiFeaturesSummary);
+  List<_AiSummaryItem> get _currentAiBugs =>
+      _filterActiveAiItems(_dynamicAiBugs.isNotEmpty ? _dynamicAiBugs : _aiBugsSummary);
 
   Future<void> _startupFlow() async {
     final env = Platform.environment;
@@ -285,8 +340,10 @@ class _TodoHomePageState extends State<TodoHomePage> {
                       try {
                         final installDir = Directory('$home/.local/opt/MyTgTodoList');
                         await installDir.create(recursive: true);
-                        await File(currentAppImage).copy(installedAppImage);
-                        await Process.run('chmod', ['+x', installedAppImage]);
+                        final tmpAppImage = '$installedAppImage.tmp';
+                        await File(currentAppImage).copy(tmpAppImage);
+                        await Process.run('chmod', ['+x', tmpAppImage]);
+                        await File(tmpAppImage).rename(installedAppImage);
 
                         final binDir = Directory('$home/.local/bin');
                         await binDir.create(recursive: true);
@@ -353,6 +410,14 @@ Keywords=telegram;todo;tasks;
     _loadLocalData();
     _checkStatus();
     WidgetsBinding.instance.addPostFrameCallback((_) => _startupFlow());
+  }
+
+  @override
+  void dispose() {
+    _highlightTimer?.cancel();
+    _searchCtrl.dispose();
+    _feedScrollCtrl.dispose();
+    super.dispose();
   }
 
   Future<String?> _pickFolderNative(String title) async {
@@ -453,6 +518,8 @@ Keywords=telegram;todo;tasks;
     _messages = [];
     _archived = [];
     _localMeta = {};
+    _dynamicAiFeatures = [];
+    _dynamicAiBugs = [];
     _lastSync = '';
     await _loadLocalData();
     await _checkStatus();
@@ -460,6 +527,8 @@ Keywords=telegram;todo;tasks;
   }
 
   Future<void> _openSettingsPage() async {
+    final apiKeyCtrl = TextEditingController(text: kPaths.geminiApiKey);
+    bool obscureKey = true;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (ctx) => StatefulBuilder(
@@ -528,6 +597,56 @@ Keywords=telegram;todo;tasks;
                                   },
                                   child: const Text('Connect'),
                                 ),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      const _SidebarSectionLabel('AI Summary'),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Gemini API Key',
+                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Used when you click Refresh on the AI Summary page (latest Gemini chat model).',
+                                style: TextStyle(fontSize: 12, color: cs.onSurface.withValues(alpha: 0.65)),
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: apiKeyCtrl,
+                                      obscureText: obscureKey,
+                                      decoration: InputDecoration(
+                                        hintText: 'Enter Gemini API key',
+                                        isDense: true,
+                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                        suffixIcon: IconButton(
+                                          icon: Icon(obscureKey ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
+                                          onPressed: () => setPage(() => obscureKey = !obscureKey),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  FilledButton(
+                                    onPressed: () async {
+                                      await kPaths.saveGeminiApiKey(apiKeyCtrl.text);
+                                      if (ctx.mounted) setPage(() {});
+                                      _toast(kPaths.geminiApiKey.isEmpty ? 'Gemini API key cleared.' : 'Gemini API key saved.');
+                                    },
+                                    child: const Text('Save'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                       const SizedBox(height: 18),
@@ -608,7 +727,39 @@ Keywords=telegram;todo;tasks;
       final cfg = jsonDecode(await cfgFile.readAsString()) as Map<String, dynamic>;
       _lastSync = (cfg['last_sync'] ?? '').toString();
     }
+    final aiCacheFile = File('${kPaths.dataDir}/ai_summary_cache.json');
+    if (await aiCacheFile.exists()) {
+      try {
+        final cache = jsonDecode(await aiCacheFile.readAsString()) as Map<String, dynamic>;
+        _dynamicAiFeatures = _parseAiSummaryList(cache['features']);
+        _dynamicAiBugs = _parseAiSummaryList(cache['bugs']);
+      } catch (_) {}
+    }
     if (mounted) setState(() {});
+  }
+
+  List<_AiSummaryItem> _parseAiSummaryList(dynamic raw) {
+    if (raw is! List) return [];
+    final out = <_AiSummaryItem>[];
+    for (final entry in raw) {
+      if (entry is! Map) continue;
+      final title = (entry['title'] ?? '').toString().trim();
+      final points = entry['points'];
+      final summaryText = points is List
+          ? points.map((p) => '• ${p.toString().trim()}').where((s) => s.length > 2).join('\n')
+          : (entry['summary'] ?? '').toString().trim();
+      final idsRaw = entry['ids'];
+      final ids = idsRaw is List
+          ? idsRaw.map((e) {
+              final s = e.toString().trim();
+              return s.startsWith('#') ? s : '#$s';
+            }).toList()
+          : <String>[];
+      if (title.isNotEmpty && summaryText.isNotEmpty) {
+        out.add(_AiSummaryItem(title: title, summary: summaryText, ids: ids));
+      }
+    }
+    return out;
   }
 
   Future<void> _saveMeta() async {
@@ -687,9 +838,18 @@ Keywords=telegram;todo;tasks;
       }
 
       if (res['ok'] == true) {
-        final added = res['added'] ?? 0;
+        final added = (res['added'] ?? 0) as int;
+        final updated = (res['updated'] ?? 0) as int;
         await _loadLocalData();
-        _toast(added > 0 ? 'Synced $added new message(s)!' : 'Already up to date.');
+        if (added > 0 && updated > 0) {
+          _toast('Synced $added new and $updated edited message(s)!');
+        } else if (added > 0) {
+          _toast('Synced $added new message(s)!');
+        } else if (updated > 0) {
+          _toast('Updated $updated edited message(s)!');
+        } else {
+          _toast('Already up to date.');
+        }
       } else {
         final err = (res['error'] ?? 'Refresh failed').toString();
         _toast(err);
@@ -718,12 +878,54 @@ Keywords=telegram;todo;tasks;
       if (res['ok'] == true) {
         _selectedIds.removeAll(ids);
         await _loadLocalData();
+        await _pruneDeletedFromAiCache(ids);
         _toast('Deleted ${ids.length} message(s)${remote ? " from Telegram" : ""}.');
       } else {
         _toast((res['error'] ?? 'Delete failed').toString());
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _pruneDeletedFromAiCache(List<int> deletedIds) async {
+    final delSet = deletedIds.map((id) => '#$id').toSet();
+    List<_AiSummaryItem> pruneList(List<_AiSummaryItem> src) {
+      final out = <_AiSummaryItem>[];
+      for (final item in src) {
+        final kept = item.ids.where((id) => !delSet.contains(id)).toList();
+        if (kept.isNotEmpty) {
+          out.add(_AiSummaryItem(title: item.title, summary: item.summary, ids: kept));
+        }
+      }
+      return out;
+    }
+
+    if (_dynamicAiFeatures.isNotEmpty || _dynamicAiBugs.isNotEmpty) {
+      _dynamicAiFeatures = pruneList(_dynamicAiFeatures);
+      _dynamicAiBugs = pruneList(_dynamicAiBugs);
+      final cacheFile = File('${kPaths.dataDir}/ai_summary_cache.json');
+      if (await cacheFile.exists()) {
+        await cacheFile.writeAsString(
+          const JsonEncoder.withIndent('  ').convert({
+            'features': _dynamicAiFeatures
+                .map((e) => {
+                      'title': e.title,
+                      'points': e.summary.split('\n').map((l) => l.replaceFirst(RegExp(r'^•\s*'), '')).toList(),
+                      'ids': e.ids,
+                    })
+                .toList(),
+            'bugs': _dynamicAiBugs
+                .map((e) => {
+                      'title': e.title,
+                      'points': e.summary.split('\n').map((l) => l.replaceFirst(RegExp(r'^•\s*'), '')).toList(),
+                      'ids': e.ids,
+                    })
+                .toList(),
+          }),
+        );
+      }
+      if (mounted) setState(() {});
     }
   }
 
@@ -1077,33 +1279,34 @@ Keywords=telegram;todo;tasks;
     return source.where((m) {
       if (m['type'] != 'message') return false;
       final mid = m['id'].toString();
-      final meta = Map<String, dynamic>.from(_localMeta[mid] ?? {});
+      final meta = _localMeta[mid] as Map<String, dynamic>?;
       final fwd = m['forwarded'] as Map<String, dynamic>?;
-      final media = [
-        ...List<Map<String, dynamic>>.from(m['media'] ?? []),
-        ...List<Map<String, dynamic>>.from(fwd?['media'] ?? []),
-      ];
-      final hasPhoto = media.any((x) => x['kind'] == 'photo');
-      final hasVideo = media.any((x) => x['kind'] == 'video');
+      final mMedia = (m['media'] as List?) ?? const [];
+      final fwdMedia = (fwd?['media'] as List?) ?? const [];
+      final hasPhoto = mMedia.any((x) => x['kind'] == 'photo') || fwdMedia.any((x) => x['kind'] == 'photo');
+      final hasVideo = mMedia.any((x) => x['kind'] == 'video') || fwdMedia.any((x) => x['kind'] == 'video');
       final tags = _effectiveTags(m);
-      final blob = '${m['from_name'] ?? ''} ${m['plain_text'] ?? ''} ${fwd?['from_name'] ?? ''} ${fwd?['plain_text'] ?? ''} ${tags.join(' ')}'.toLowerCase();
-      final hasLink = blob.contains('http://') || blob.contains('https://');
 
-      if (_filter == NavFilter.pinned && meta['pinned'] != true) return false;
+      if (_filter == NavFilter.pinned && meta?['pinned'] != true) return false;
       if (_filter == NavFilter.bugs && !tags.contains('Bug')) return false;
       if (_filter == NavFilter.features && !tags.contains('Feature')) return false;
       if (_filter == NavFilter.changes && !tags.contains('Change')) return false;
       if (_filter == NavFilter.photos && !hasPhoto) return false;
       if (_filter == NavFilter.videos && !hasVideo) return false;
-      if (_filter == NavFilter.links && !hasLink) return false;
-      if (q.isNotEmpty && !blob.contains(q)) return false;
+
+      if (_filter == NavFilter.links || q.isNotEmpty) {
+        final blob = '#$mid ${m['from_name'] ?? ''} ${m['plain_text'] ?? ''} ${fwd?['from_name'] ?? ''} ${fwd?['plain_text'] ?? ''} ${tags.join(' ')}'.toLowerCase();
+        if (_filter == NavFilter.links && !blob.contains('http://') && !blob.contains('https://')) return false;
+        if (q.isNotEmpty && !blob.contains(q)) return false;
+      }
       return true;
     }).toList()
       ..sort((a, b) => (b['id'] as int).compareTo(a['id'] as int));
   }
 
   void _openLightbox(String imagePath) {
-    showDialog(
+    final file = File(imagePath);
+    showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
         backgroundColor: Colors.black87,
@@ -1112,7 +1315,7 @@ Keywords=telegram;todo;tasks;
           alignment: Alignment.topRight,
           children: [
             InteractiveViewer(
-              child: Image.file(File(imagePath), fit: BoxFit.contain),
+              child: Image.file(file, fit: BoxFit.contain),
             ),
             Padding(
               padding: const EdgeInsets.all(12),
@@ -1124,7 +1327,9 @@ Keywords=telegram;todo;tasks;
           ],
         ),
       ),
-    );
+    ).then((_) {
+      FileImage(file).evict();
+    });
   }
 
   Future<void> _openExternal(String path) async {
@@ -1136,16 +1341,30 @@ Keywords=telegram;todo;tasks;
     final cs = Theme.of(context).colorScheme;
     final items = _filteredMessages;
 
+    int pinnedCount = 0;
+    int bugCount = 0;
+    int featureCount = 0;
+    int changeCount = 0;
     int photoCount = 0;
     int videoCount = 0;
     for (final m in _messages) {
+      if (_localMeta[m['id'].toString()]?['pinned'] == true) pinnedCount++;
+      final tags = _effectiveTags(m);
+      if (tags.contains('Bug')) bugCount++;
+      if (tags.contains('Feature')) featureCount++;
+      if (tags.contains('Change')) changeCount++;
+
       final fwd = m['forwarded'] as Map<String, dynamic>?;
-      final media = [
-        ...List<Map<String, dynamic>>.from(m['media'] ?? []),
-        ...List<Map<String, dynamic>>.from(fwd?['media'] ?? []),
-      ];
-      photoCount += media.where((x) => x['kind'] == 'photo').length;
-      videoCount += media.where((x) => x['kind'] == 'video').length;
+      final mMedia = (m['media'] as List?) ?? const [];
+      final fwdMedia = (fwd?['media'] as List?) ?? const [];
+      for (final x in mMedia) {
+        if (x['kind'] == 'photo') photoCount++;
+        if (x['kind'] == 'video') videoCount++;
+      }
+      for (final x in fwdMedia) {
+        if (x['kind'] == 'photo') photoCount++;
+        if (x['kind'] == 'video') videoCount++;
+      }
     }
 
     return Scaffold(
@@ -1227,7 +1446,7 @@ Keywords=telegram;todo;tasks;
                     children: [
                       const _SidebarSectionLabel('To-Dos'),
                       _NavTile(icon: Icons.forum_outlined, label: 'All Messages', count: _messages.length, selected: _filter == NavFilter.all, onTap: () => setState(() => _filter = NavFilter.all)),
-                      _NavTile(icon: Icons.push_pin_outlined, label: 'Pinned', count: _messages.where((m) => _localMeta[m['id'].toString()]?['pinned'] == true).length, selected: _filter == NavFilter.pinned, onTap: () => setState(() => _filter = NavFilter.pinned)),
+                      _NavTile(icon: Icons.push_pin_outlined, label: 'Pinned', count: pinnedCount, selected: _filter == NavFilter.pinned, onTap: () => setState(() => _filter = NavFilter.pinned)),
                       _NavTile(icon: Icons.archive_outlined, label: 'Done Archive', count: _archived.length, selected: _filter == NavFilter.archived, onTap: () => setState(() => _filter = NavFilter.archived)),
 
                       Padding(
@@ -1235,10 +1454,10 @@ Keywords=telegram;todo;tasks;
                         child: Container(height: 1, color: cs.onSurface.withValues(alpha: 0.08)),
                       ),
                       const _SidebarSectionLabel('Categories'),
-                      _NavTile(icon: Icons.bug_report_outlined, label: 'Bugs', count: _messages.where((m) => _effectiveTags(m).contains('Bug')).length, selected: _filter == NavFilter.bugs, onTap: () => setState(() => _filter = NavFilter.bugs)),
-                      _NavTile(icon: Icons.lightbulb_outline_rounded, label: 'Features', count: _messages.where((m) => _effectiveTags(m).contains('Feature')).length, selected: _filter == NavFilter.features, onTap: () => setState(() => _filter = NavFilter.features)),
-                      _NavTile(icon: Icons.design_services_outlined, label: 'Changes', count: _messages.where((m) => _effectiveTags(m).contains('Change')).length, selected: _filter == NavFilter.changes, onTap: () => setState(() => _filter = NavFilter.changes)),
-                      _NavTile(icon: Icons.auto_awesome_outlined, label: 'AI Summary', count: _aiFeaturesSummary.length + _aiBugsSummary.length, selected: _filter == NavFilter.aiSummary, onTap: () => setState(() => _filter = NavFilter.aiSummary)),
+                      _NavTile(icon: Icons.bug_report_outlined, label: 'Bugs', count: bugCount, selected: _filter == NavFilter.bugs, onTap: () => setState(() => _filter = NavFilter.bugs)),
+                      _NavTile(icon: Icons.lightbulb_outline_rounded, label: 'Features', count: featureCount, selected: _filter == NavFilter.features, onTap: () => setState(() => _filter = NavFilter.features)),
+                      _NavTile(icon: Icons.design_services_outlined, label: 'Changes', count: changeCount, selected: _filter == NavFilter.changes, onTap: () => setState(() => _filter = NavFilter.changes)),
+                      _NavTile(icon: Icons.auto_awesome_outlined, label: 'AI Summary', count: _currentAiFeatures.length + _currentAiBugs.length, selected: _filter == NavFilter.aiSummary, onTap: () => setState(() => _filter = NavFilter.aiSummary)),
 
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
@@ -1376,9 +1595,14 @@ Keywords=telegram;todo;tasks;
                       : items.isEmpty
                           ? Center(child: Text('No messages match this filter.', style: TextStyle(color: cs.onSurface.withValues(alpha: 0.6))))
                           : ListView.builder(
+                              controller: _feedScrollCtrl,
                               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
                               itemCount: items.length,
-                              itemBuilder: (ctx, index) => _buildMessageCard(items[index]),
+                              itemBuilder: (ctx, index) {
+                                if (index < _builtMinIndex) _builtMinIndex = index;
+                                if (index > _builtMaxIndex) _builtMaxIndex = index;
+                                return _buildMessageCard(items[index]);
+                              },
                             ),
                 ),
               ],
@@ -1436,7 +1660,7 @@ Keywords=telegram;todo;tasks;
                 borderRadius: BorderRadius.circular(10),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 280, maxWidth: 420),
-                  child: Image.file(File(thumb), fit: BoxFit.contain),
+                  child: Image.file(File(thumb), fit: BoxFit.contain, cacheWidth: 640),
                 ),
               ),
             );
@@ -1460,7 +1684,7 @@ Keywords=telegram;todo;tasks;
                     if (thumb.isNotEmpty && File(thumb).existsSync())
                       ClipRRect(
                         borderRadius: BorderRadius.circular(8),
-                        child: Image.file(File(thumb), width: 72, height: 72, fit: BoxFit.cover),
+                        child: Image.file(File(thumb), width: 72, height: 72, fit: BoxFit.cover, cacheWidth: 144, cacheHeight: 144),
                       )
                     else
                       const Icon(Icons.play_circle_fill_rounded, size: 42),
@@ -1562,7 +1786,10 @@ Keywords=telegram;todo;tasks;
     final text = (m['plain_text'] ?? '').toString();
     final reactions = List<Map<String, dynamic>>.from(m['reactions'] ?? []);
 
+    final isHighlighted = id == _highlightedMessageId;
+
     return Padding(
+      key: isHighlighted ? _highlightedCardKey : null,
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1580,12 +1807,20 @@ Keywords=telegram;todo;tasks;
             ),
           Expanded(
             child: Card(
-              color: (pinned || isDualMatch)
-                  ? Color.alphaBlend(
-                      (pinned ? cs.primary : cs.error).withValues(alpha: 0.08),
-                      cs.surface,
+              shape: isHighlighted
+                  ? RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: BorderSide(color: cs.primary, width: 2),
                     )
-                  : cs.surface,
+                  : null,
+              color: isHighlighted
+                  ? Color.alphaBlend(cs.primary.withValues(alpha: 0.16), cs.surface)
+                  : (pinned || isDualMatch)
+                      ? Color.alphaBlend(
+                          (pinned ? cs.primary : cs.error).withValues(alpha: 0.08),
+                          cs.surface,
+                        )
+                      : cs.surface,
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Column(
@@ -1690,292 +1925,307 @@ Keywords=telegram;todo;tasks;
 
   static const List<_AiSummaryItem> _aiFeaturesSummary = [
     _AiSummaryItem(
-      title: 'Auto Redial & Call Screen Controls',
-      summary: 'Show an Auto Redial popup when a call is unanswered or hung up (when enabled in settings), plus a dedicated Auto Redial button on the call screen.',
-      ids: ['#4100', '#6581'],
+      title: 'Global Alerts Text Across All Apps',
+      summary: '• Implement consistent alerts text across all the apps.',
+      ids: ['#3366'],
     ),
     _AiSummaryItem(
-      title: 'Call Recording Logs in Contact Info & Share Button',
-      summary: 'Display call recording logs in Contact Info below Social (matching Recent Activity & recording log container design) that open the player on tap, plus a Share button above the info container in the player.',
+      title: 'Auto Redial Popup & Call Screen Button',
+      summary: '• When a call is not answered or is hung up by the other person, show a popup to Auto Redial (if the Auto Redial option is enabled in settings).\n• Add a dedicated Auto Redial button directly on the call screen.',
+      ids: ['#4100', '#6581', '#9032'],
+    ),
+    _AiSummaryItem(
+      title: 'Call Recording Logs in Contact Info & Player Share Button',
+      summary: '• Add call recording logs inside Contact Info below the Social section, implemented similarly to Recent Activity.\n• Match the container design exactly to how the call recording logs container looks.\n• Tapping a log item should open the call recording player.\n• In the call recording player, add a Share button above the call recording info container.',
       ids: ['#5151'],
     ),
     _AiSummaryItem(
       title: 'Multi-Account Contact Save & Copy',
-      summary: 'Allow saving a contact to multiple Gmail/account sources at once via checkboxes, and copying a contact to other Gmail/sources in addition to moving.',
+      summary: '• Add the ability to save a contact to multiple Gmail/account sources at once using checkboxes when saving (e.g., saving to your own Gmail along with parents\' Gmail).\n• Add the ability to copy a contact to other Gmail/account sources (currently only moving exists).',
       ids: ['#5423'],
     ),
     _AiSummaryItem(
       title: 'SMS-Based Find My Device',
-      summary: 'Trigger DND, callback, fake power-off/screen-off, SMS location sharing, or ring command via SMS (referencing de.nulide.findmydevice).',
+      summary: '• Add a Find My Device feature triggered by incoming SMS (similar to MacroDroid).\n• When the trigger SMS is received: switch the device to DND, call the person back, turn the screen off (using fake power-off app source code), and share the location via SMS.\n• Support ringing the phone using a ring command sent through SMS.\n• Reference implementation: https://f-droid.org/en/packages/de.nulide.findmydevice/',
       ids: ['#5463'],
     ),
     _AiSummaryItem(
       title: 'Flash Response',
-      summary: 'Add Flash Response with blink and steady modes plus brightness adjustments on supported devices (using Flash Dim source code).',
+      summary: '• Add a Flash Response feature with both blink and steady modes.\n• Include brightness adjustments for supported devices.\n• Use Flash Dim source code as reference.',
       ids: ['#5782'],
     ),
     _AiSummaryItem(
-      title: 'Fake Call ("Phone About to Explode" & Audio)',
-      summary: 'Add a "Your phone is about to explode" fake call preset (Call 100, 911, power off, use Shizuku to fix) and add audio support to fake calls.',
+      title: 'Fake Call ("Your Phone Is About to Explode" & Audio)',
+      summary: '• Add a "Your phone is about to explode" fake call preset with options: Call 100, 911, Power off, and Use Shizuku to fix this problem.\n• Add audio playback support to fake calls.',
       ids: ['#5928', '#11031'],
     ),
     _AiSummaryItem(
       title: 'Auto-Dismiss "Recording Saved" Notification',
-      summary: 'Automatically dismiss the "Recording saved" notification after 30s or 1 min if the user does not interact with it.',
+      summary: '• Keep showing the "Recording saved" notification after a call ends so unwanted recordings (e.g., customer care calls) can still be deleted directly from the notification.\n• Automatically dismiss the notification after 30 seconds or 1 minute if the user does not interact with it.',
       ids: ['#6699'],
     ),
     _AiSummaryItem(
-      title: 'Contact PFP Call Background & Wallpaper Opacity/Blur',
-      summary: 'Use the contact profile picture (PFP) as the incoming/in-call background (with fallback), add customizable call backgrounds, wallpaper opacity control, and customizable blur.',
+      title: 'Contact PFP Call Background, Custom Backgrounds, Opacity & Blur',
+      summary: '• Add an option in Call Background settings to show the contact\'s profile picture (PFP) as the incoming/in-call background (if PFP is unavailable, fall back/repeat showing the existing background feature).\n• Allow customizing the call background further (beyond just image or wallpaper).\n• Add an option to control wallpaper opacity.\n• Add a "Wallpaper + blur" option with customizable blur amount.',
       ids: ['#7822', '#9687', '#14557', '#14733'],
     ),
     _AiSummaryItem(
-      title: 'Rich Notes (Attachments, Markdown, Numbered Lists, Fullscreen)',
-      summary: 'Attach files, photos, and videos in Notes; support Markdown and numbered lists; add a fullscreen expand button in ongoing call notes & floating popup; add call reminders integrated with Ringtone Manager.',
+      title: 'Rich Notes (Attachments, Markdown, Numbered Lists, Fullscreen, Call Reminders)',
+      summary: '• Add an option to attach files, photos, and videos in the Notes section.\n• Support Markdown formatting in Notes.\n• Support automatic numbered lists (1, 2, 3, ...) on every line like text editors.\n• Add an expand-to-fullscreen button in the ongoing call notes window and in the floating popup.\n• Add a fullscreen and notification reminder to call a person, integrated with Notes and Ringtone Manager.',
       ids: ['#8986', '#11604', '#11607'],
     ),
     _AiSummaryItem(
-      title: 'Animated App Icons & Variants (Ever Dialer & Ever SMS)',
-      summary: 'Add animated, useful app icons with multiple variants for both Ever Dialer and Ever SMS.',
+      title: 'Referenced Missing Features in Ever Dialer',
+      summary: '• Referenced Telegram posts for missing features in Ever Dialer:\n  - https://t.me/EverlastingAndroidTweak/4/5410\n  - https://t.me/EverlastingAndroidTweak/4/5156\n  - https://t.me/EverlastingAndroidTweak/2717/4100 (Auto Redial)',
+      ids: ['#9031', '#9032'],
+    ),
+    _AiSummaryItem(
+      title: 'Animated & Useful App Icons (Ever Dialer & Ever SMS)',
+      summary: '• Add animated and useful app icons for both Ever Dialer and Ever SMS.\n• Include many variants for each and every icon.',
       ids: ['#9701', '#13339'],
     ),
     _AiSummaryItem(
-      title: 'Call Answer Bubble vs. Fullscreen Behavior',
-      summary: 'Keep calls answered from a notification in fullscreen instead of shrinking to a bubble when entered via notification.',
+      title: 'Keep Notification-Answered Calls in Fullscreen',
+      summary: '• Keep the bubble-answer feature for normal calls so they stay in bubble form instead of fullscreen.\n• When a call arrives via a notification and the user taps the notification to enter fullscreen, answering the call must keep it in fullscreen instead of shrinking back to a bubble.',
       ids: ['#10144'],
     ),
     _AiSummaryItem(
-      title: 'Docs, Updater, PC Call Screens & Silent Incoming Notification',
-      summary: 'Update README & About HTML with mobile links; add a dismissible feature banner in mobile Settings; add a custom-install-script updater; add incoming/ongoing call screens to PC; support silent mode for incoming call notifications.',
+      title: 'Docs, Feature Banner, Custom Updater, PC Call Screens & Silent Incoming Notification',
+      summary: '• Update the README and About HTML of Ever Dialer, and add the mobile version link in both the README and Settings > About.\n• In the mobile app\'s Settings screen, add a top banner about this new feature with a cross (×) button to close it.\n• Add an updater with a custom install script.\n• Add incoming call and ongoing call screens in the PC version.\n• Make the incoming call notification work in silent mode.',
       ids: ['#10192'],
     ),
     _AiSummaryItem(
       title: 'Whisper Mobile Offline Transcription & Transliteration',
-      summary: 'Enhance whisper-mobile (Compose / M3 / Whisper.cpp): import MP3/M4A/WAV, multilingual transcription (Tamil, Hindi, English), AI Model Manager in app-private storage, and offline Roman transliteration for Tamil & Hindi.',
+      summary: '• Modify existing project https://github.com/hrushik98/whisper-mobile while preserving the Android app, Jetpack Compose UI, Material 3 design, and Whisper.cpp integration (do not rebuild from scratch).\n• Add audio-file import supporting MP3, M4A, and WAV, decoded into Whisper\'s format (16 kHz mono PCM).\n• Support multilingual transcription for Tamil, Hindi, and English.\n• Add an AI Model Manager screen to download the main Whisper multilingual model inside the app, showing model name, language support, download size, download progress, and status.\n• Provide pause/resume (if supported), cancellation, retry, deletion, and switching between downloaded models.\n• Download models only from verified official sources, validate downloaded files, handle network failures safely, check storage space, and store models in app-private storage (never bundle large models inside the APK).\n• Build the model downloader as a reusable component with proper lifecycle handling.\n• Convert Tamil and Hindi transcriptions into English (Roman) letters without translating meaning using an offline transliteration engine; keep English text unchanged.\n• Perform transcription and transliteration entirely on-device without internet once the model is downloaded.\n• Keep the existing modern UI and add progress indicators, error handling, copy, and share options.\n• Inspect the repository and existing native APIs first, make minimal compatible changes without inventing APIs/dependencies/URLs, build/test the debug APK, and report changed files, model URLs, storage paths, build commands, and any unimplemented/untested features.',
       ids: ['#10576'],
     ),
     _AiSummaryItem(
-      title: 'Pill Nav Bar Height, Floating Cards & Material Expressive UI',
-      summary: 'Option to increase pill nav bar height; place flat buttons inside a rounded semi-transparent floating card; add Material Expressive UI; add vertical pill bar scroll transition animations.',
+      title: 'Pill Nav Bar Height, Floating Card UI, Material Expressive & Scroll Animations',
+      summary: '• Add an option to increase the height/thickness of the pill-style navigation bar.\n• Place flat bottom buttons inside a rounded, semi-transparent floating card for a cleaner, futuristic look.\n• Use the attached reference (#13942) as a base to add a new UI style called Material Expressive.\n• Add vertical pill bar scroll transition animations with a few different animation types.',
       ids: ['#11042', '#13666', '#13942', '#15248'],
     ),
     _AiSummaryItem(
       title: 'Customizable In-Call Menu & Speaker Placement',
-      summary: 'Make the in-call menu customizable so users can place Speaker in place of Notes or reorder actions.',
+      summary: '• Make the in-call action menu customizable so users can edit it and place the Speaker option in place of Notes or reorder actions.',
       ids: ['#11315', '#11316'],
     ),
     _AiSummaryItem(
       title: 'VIP / Favorite Contacts Bypass Silent & DND',
-      summary: 'Allow calls from designated VIP or Favorite contacts to bypass Silent and Do Not Disturb (DND) modes.',
+      summary: '• Implement an option to allow calls from designated VIP or Favorite contacts to bypass Silent and Do Not Disturb (DND) modes so important calls are not missed.',
       ids: ['#11659'],
     ),
     _AiSummaryItem(
-      title: 'SMS Filtering, SIM Labels, Collapsed Popups & Localization',
-      summary: 'Generic keyword-based transactions & spam detection; regex SMS blocking; SIM label in messages; optional auto-delete for recordings <5s; collapsed SMS popups for OTP privacy; faster screen animations; second dialpad language; Russian localization.',
+      title: 'SMS Filtering, SIM Labels, Privacy Popups, Short-Recording Auto-Delete & Localization',
+      summary: '• Add transactions and spam detection using generic keywords first, then manual implementation if needed.\n• Add an SMS blocking filter based on message content (regex).\n• Show SIM labels in messages (regional notifications from the same source sometimes arrive on different SIMs).\n• Optional auto-deletion of call recordings shorter than 5 seconds.\n• Always display SMS pop-up notifications in a collapsed state to protect against sudden leakage of authorization/OTP codes.\n• Increase the speed of screen switching animations.\n• Add a second language to the dialpad.\n• Add Russian localization.',
       ids: ['#11663', '#11672'],
     ),
     _AiSummaryItem(
-      title: 'Rename/Export Recordings, SQLite Index & Contact Recorded Calls',
-      summary: 'Rename call recordings; export/save in-app recordings to device storage; add local SQLite/Room indexing & caching for 21,000+ recordings; show a "Recorded calls" section on contact details pulled straight from the folder.',
+      title: 'Rename/Export Recordings, SQLite Index & Contact "Recorded Calls" Section',
+      summary: '• Allow renaming call recordings so they are easier to find and remember instead of only showing contact name or number.\n• Add the ability to select and export/save in-app recordings to device storage.\n• Add a local SQLite/Room index (with background/manual scan) and caching so huge archives (21,000+ recordings / 9 GB+) load instantly without lagging call-log play icons.\n• Add a "Recorded calls" section on the contact/number details page that pulls all recordings matching that number/contact straight from the selected folder regardless of the system call log (inspired by MIUI\'s native dialer).',
       ids: ['#11792', '#15066', '#15113', '#15238'],
     ),
     _AiSummaryItem(
       title: 'SMS Notification Topics, Custom Backgrounds & Settings Styling',
-      summary: 'Add SMS notification topics; more custom backgrounds across the app; pure white/black settings back-button & heading pills with shadows; larger contact name & phone number in SMS and call recorder logs.',
+      summary: '• Add SMS notification topics.\n• Add more custom backgrounds across the app.\n• In Settings, make the back button and heading pills use pure white or pure black in their container and add shadows.\n• Make contact names and phone numbers larger in both the SMS section and call recorder logs.',
       ids: ['#12731', '#12757', '#12776', '#14840'],
     ),
     _AiSummaryItem(
-      title: 'Answer Styles & Drawing-Based Answer/Decline',
-      summary: 'Add new call answer styles including drawing-based answer and decline gestures.',
+      title: 'Call Answer Styles & Drawing-Based Answer/Decline',
+      summary: '• Add new call answer styles.\n• Add a drawing-based answer and decline style.',
       ids: ['#13076', '#14127'],
     ),
     _AiSummaryItem(
       title: 'Ever Notif Shade (Forked from Spectra)',
-      summary: 'Fork Spectra into "Ever Notif Shade" with System UI Tuner app list, lockscreen support, Android widgets, volume styles, and power menu.',
+      summary: '• Fork Spectra and create a new app called Ever Notif Shade.\n• Use System UI Tuner code to show the full app list in the notification panel.\n• Add lockscreen support.\n• Add widgets, including original Android widgets.\n• Include volume styles and a power menu.',
       ids: ['#13098'],
     ),
     _AiSummaryItem(
-      title: 'SMS Emoji Reactions, Media, Bubble Styles & Floating Close',
-      summary: 'Integrate emoji reactions and file/picture/audio sending (Quik SMS); voicemail integration (AukDialer); chat bubble style picker; quick close/drag-to-X for SMS floating bubble; resend button for failed SMS.',
+      title: 'SMS Emoji Reactions, Media Sending, Voicemail, Bubble Styles & Floating Close',
+      summary: '• Integrate emoji reactions directly on messages (fork/reference Quik SMS: https://github.com/quik-sms/quik).\n• Add the ability to send files, pictures, and audio/sounds in SMS (available in Quik SMS).\n• Integrate voicemail from AukDialer 0.9.4-alpha: https://github.com/Victor-root/AukDialer/releases/tag/0.9.4-alpha\n• Allow choosing chat bubble styles in SMS/message discussions.\n• Add a quick way to remove the SMS floating bubble (either a close button on the bubble or a drag-to-× target when dragging, instead of opening and closing the fullscreen app).\n• Add a resend button when an SMS fails to send so users don\'t have to copy, paste, and resend manually.',
       ids: ['#13336', '#13339', '#13403', '#13857'],
     ),
     _AiSummaryItem(
-      title: 'Simplified Transaction, OTP & Notification Organizer',
-      summary: 'Simplified transaction notifications (amount, bank, merchant) and easy-to-read OTP notifications with direct WhatsApp share (referencing SMS Organizer / ClearSMS).',
-      ids: ['#14082', '#14083', '#14084', '#14851'],
-    ),
-    _AiSummaryItem(
       title: 'Automatic Audio Routing to Answered Device (Bluetooth / Car)',
-      summary: 'Route call audio automatically to whichever device answered the call (Bluetooth headset or Android Auto car unit vs. phone).',
+      summary: '• Automatically route call audio to whichever device answered the call: if answered with Bluetooth/car, audio plays on Bluetooth/car; if answered on the phone, audio plays on the phone (referencing AukDialer).\n• Support selective Bluetooth speaker routing.',
       ids: ['#14014', '#14015', '#14016', '#14021'],
     ),
     _AiSummaryItem(
+      title: 'Simplified Transaction, OTP & Notification Organizer',
+      summary: '• Make transaction notifications simplified like SMS Organizer, clearly showing the amount, bank account, and merchant name.\n• Make OTP notifications simplified, easy to read, and include a direct Share to WhatsApp action.\n• Reference implementation: https://github.com/itsluminous/ClearSMS',
+      ids: ['#14082', '#14083', '#14084', '#14851'],
+    ),
+    _AiSummaryItem(
       title: 'Letter-Based Contact Avatar Colors & Styles',
-      summary: 'Assign distinct avatar colors based on the first letter of the contact name, with Vivid / Muted / Single / Tonal / Dynamic / Gradient style toggles.',
+      summary: '• Give each contact avatar a distinct color based on the first letter of their name instead of sharing the same pink or green.\n• Include style options:\n  - Tonal avatars: dark tinted circle with a lighter letter in the same hue (e.g., deep teal with soft mint)\n  - Muted palette: desaturated tones (dusty blue, sage, mauve, slate) assigned by letter\n  - Dynamic color: colors derived from the user\'s Material You wallpaper accent\n  - Soft gradients: subtle two-tone gradient instead of a flat fill\n  - Settings toggle: Vivid / Muted / Single color.',
       ids: ['#14407'],
     ),
     _AiSummaryItem(
       title: 'Roundness & Icon Shape Adaptation for Popups & Floating Menu',
-      summary: 'Adapt missed call and ongoing call popup UI to app roundness settings, and apply icon shape/size settings to the floating menu.',
+      summary: '• Adapt the missed call popup and ongoing call popup UI to follow the app\'s roundness settings.\n• Make the icon shape and size feature work with the floating menu as well.',
       ids: ['#14390', '#14416'],
     ),
     _AiSummaryItem(
       title: 'Auto Backup UI & Play Store Haptics Test',
-      summary: 'Update Auto Backup UI and prepare test version update for Ever Haptics Play Store public release.',
+      summary: '• Update the Auto Backup UI.\n• Prepare a test version update for Ever Haptics Play Store public release.',
       ids: ['#14622', '#14776'],
     ),
     _AiSummaryItem(
       title: 'A–Z Linear Navigation & Golden Ratio Results',
-      summary: 'Linear finger motion A–Z navigation that highlights matching numbers/names, blurs others, and displays results in golden-ratio style.',
+      summary: '• When navigating by tapping A–Z, finger motion should be linear without needing to change direction.\n• Highlight only the numbers/names matching the tapped letters and blur out others.\n• Display the matching numbers following the golden ratio style.',
       ids: ['#15302'],
     ),
     _AiSummaryItem(
-      title: 'Global Alerts Text',
-      summary: 'Implement consistent alerts text across all apps.',
-      ids: ['#3366'],
+      title: 'Visual & App UI References (Logos, Rivo Dialer & Screenshots)',
+      summary: '• Visual/UI reference attachments from chat:\n  - #5039, #5150 ("Is it possible to add this"), #11274, #11857 ("Like this"), #12730, #14575, #14661, #14961, #15272\n  - #11448: Reference from another app called Rivo Dialer\n  - #14076, #14081: "Add logos like these"',
+      ids: ['#5039', '#5150', '#11274', '#11448', '#11857', '#12730', '#14076', '#14081', '#14575', '#14661', '#14961', '#15272'],
     ),
   ];
 
   static const List<_AiSummaryItem> _aiBugsSummary = [
     _AiSummaryItem(
       title: 'Outgoing Call Silent / No Audio After First Call',
-      summary: 'Outgoing calls connect with no two-way audio; incoming calls work fine. Swiping EverDialer from Recents fixes the first outgoing call, then subsequent outgoing calls have no audio again.',
+      summary: '• Outgoing calls connect and the other person can answer, but there is no audio either way (neither side can hear or talk).\n• Incoming calls work fine.\n• Swiping EverDialer away from Recents and reopening it makes the very first outgoing call work, then every subsequent outgoing call has no audio again until EverDialer is closed from Recents and reopened.',
       ids: ['#13791', '#14990', '#15032'],
     ),
     _AiSummaryItem(
       title: 'Wireless Headset Speaker Stays On',
-      summary: 'When connected to a wireless headset, the phone speaker fails to turn off.',
+      summary: '• When a device is connected to a wireless headset, the phone speaker does not turn off.',
       ids: ['#7784'],
     ),
     _AiSummaryItem(
       title: 'Android Auto Sound Routed to Phone Instead of Car',
-      summary: 'Answering a call via Android Auto routes audio to the phone instead of the car, forcing manual switching while driving.',
+      summary: '• When driving with Android Auto and answering a call via the car, audio routes to the phone instead of the car, forcing the driver to manually tap Bluetooth audio while driving.',
       ids: ['#14015'],
     ),
     _AiSummaryItem(
       title: 'White / Blank Screen After Call Ends',
-      summary: 'After every call ends, the screen turns completely white for a few seconds before returning to the previous screen.',
+      summary: '• After every call ends, the screen turns completely white for a few seconds before returning to the previous screen.\n• Fix the transition so Ever Dialer returns smoothly and immediately with no white/blank screen.',
       ids: ['#9585'],
     ),
     _AiSummaryItem(
       title: 'Extra Beep/Buzz Before Ringtone on Incoming Call',
-      summary: 'Ever Dialer plays 1–2 short beep/buzz sounds before the user selected default ringtone starts.',
+      summary: '• When an incoming call arrives, Ever Dialer plays 1–2 short beep/buzz sounds before the user\'s selected default ringtone starts.\n• Remove this extra app-generated beep/sound so only the user\'s selected ringtone plays.',
       ids: ['#9586'],
     ),
     _AiSummaryItem(
       title: 'Lag Returning from ECR & 10s Post-Call Lag',
-      summary: 'Slight lag when navigating back from ECR to Settings, and app becomes laggy for ~10 seconds after a call ends.',
+      summary: '• Slight lag when navigating back from ECR to the Settings page.\n• After a call ends, the app becomes laggy for ~10 seconds before becoming smooth again.',
       ids: ['#7565', '#14427'],
     ),
     _AiSummaryItem(
-      title: 'Slow Initial Launch & Delayed Call Screen',
-      summary: 'Slow startup on initial opening, delayed display of incoming/outgoing call screens, and missing settings options on Android 10.',
-      ids: ['#15148'],
+      title: 'Slow Initial Launch, Delayed Call Screen & Missing Android 10/11 Options',
+      summary: '• Ever Dialer takes a long time on initial opening every time.\n• Delays displaying incoming and outgoing call screens.\n• Some settings options are missing on Android 10 (#15148) and Android 11 (#14173, #14174).',
+      ids: ['#14173', '#14174', '#15148'],
     ),
     _AiSummaryItem(
-      title: 'Crash When Deleting a Conversation',
-      summary: 'App crashes or returns to home screen when deleting an SMS conversation.',
+      title: 'Crash When Deleting an SMS Conversation',
+      summary: '• App crashes or returns to the home screen when deleting a conversation.',
       ids: ['#9429'],
     ),
     _AiSummaryItem(
       title: 'Crash on Ring Haptics Settings',
-      summary: 'Any settings related to Ring Haptics cause the app to crash.',
+      summary: '• Any settings related to Ring Haptics cause the app to crash.',
       ids: ['#11413'],
     ),
     _AiSummaryItem(
       title: 'Speaker Action Button Freezes UI',
-      summary: 'Tapping the speaker action button causes the button to freeze/get stuck and makes the UI unresponsive briefly.',
-      ids: ['#11840'],
+      summary: '• Tapping the speaker action button to turn it on causes the button to freeze/get stuck and makes the UI unresponsive for a moment.',
+      ids: ['#11839', '#11840'],
     ),
     _AiSummaryItem(
       title: 'SMS Notification Not Cleared After Opening',
-      summary: 'SMS notifications remain in the shade even after the message is opened.',
+      summary: '• SMS notifications remain in the notification shade even after the SMS message is opened.',
       ids: ['#11079'],
     ),
     _AiSummaryItem(
       title: 'Missed Call Notifications Missing & Stuck Launcher Badge',
-      summary: 'Missed call notifications not arriving (#11341), and launcher badge shows 2 stuck missed calls even when there are zero missed calls (#14761).',
-      ids: ['#11341', '#14761'],
+      summary: '• Missed call notifications are not arriving (#11341, #11342).\n• Launcher badge shows 2 missed calls and 2 messages even when there are zero missed calls; after reading the 2 unread messages, the unread message badge clears, but the missed call badge (2) stays stuck (#14761, #14762).',
+      ids: ['#11341', '#11342', '#14761', '#14762'],
     ),
     _AiSummaryItem(
       title: 'Missed Call Popup Shows When Toggle Is Off & Wrong Colors',
-      summary: 'Missed call popup still appears even when disabled in settings (#15331), and popup colors need fixing (#14390).',
+      summary: '• Missed call popup still appears even when the toggle is turned off in settings (#15331).\n• Fix the missed call popup colors (#14390).',
       ids: ['#14390', '#15331'],
     ),
     _AiSummaryItem(
       title: 'SMS Privacy Leak on Lock Screen',
-      summary: 'Full SMS content is visible on the lock screen with no setting to hide it.',
+      summary: '• Full SMS content is visible on the lock screen with no setting to hide it; everyone can read incoming messages on the lock screen.',
       ids: ['#13339'],
     ),
     _AiSummaryItem(
       title: 'Auto Redial & Fake Call Bugs',
-      summary: 'Auto redial malfunctions (#10123, #14337) and fake call has bugs (#11031).',
+      summary: '• Fix auto redial issues (#10123 referencing 1/10075, and #14337 referencing 2717/6581).\n• Fix fake call bugs (#11031).',
       ids: ['#10123', '#11031', '#14337'],
     ),
     _AiSummaryItem(
-      title: 'SMS Chat Appearance Wallpaper Broken',
-      summary: 'Wallpaper option in SMS chat appearance settings does not work properly.',
-      ids: ['#12731'],
+      title: 'SMS Chat Appearance Wallpaper & Screen Fixes',
+      summary: '• Fix the wallpaper option in SMS chat appearance settings (#12731).\n• Fix the UI/screen bugs shown in the attached screenshots (#12755, #12756).',
+      ids: ['#12731', '#12755', '#12756'],
     ),
     _AiSummaryItem(
       title: 'Random Icon Shapes Not Applying in Settings',
-      summary: 'Random shapes for icons in settings are not applying properly.',
+      summary: '• Random shapes for icons in settings are not applying (while incoming/outgoing background settings are applying).',
       ids: ['#14055'],
     ),
     _AiSummaryItem(
       title: 'Wasted Space Under Reduced Contact Avatar',
-      summary: 'Reducing contact avatar size leaves empty wasted space instead of shifting content up.',
+      summary: '• Reducing contact avatar size leaves too much empty wasted space at the top instead of adjusting and shifting the content underneath upward.',
       ids: ['#11201'],
     ),
     _AiSummaryItem(
-      title: 'Confusing Call / Back-to-Call Icon Colors',
-      summary: 'Call icon appears red instead of blue (#9687), and the "back to call" icon during outgoing calls looks too similar to the hangup icon (#9688).',
+      title: 'Confusing Call & Back-to-Call Icon Colors',
+      summary: '• Call icon appears red instead of blue (check if due to dynamic effect, otherwise make it blue so it isn\'t confusing, #9687).\n• During an outgoing call, the "back to call" icon looks exactly like the hangup icon and needs a slight color and design change (#9688).',
       ids: ['#9687', '#9688'],
     ),
     _AiSummaryItem(
-      title: 'Arabic RTL Dialpad & Reversed Pull Direction',
-      summary: 'In-call dialpad not reversed for Arabic (#13176), reversed sentences (#13196, #13231), and pull buttons moving in the opposite direction (#13225, #13232).',
-      ids: ['#13176', '#13196', '#13225', '#13231', '#13232'],
+      title: 'RTL Dialpad, Reversed Sentences & Pull Direction',
+      summary: '• In-call dialpad in the middle of a call is not reversed for Arabic (#13176).\n• Sentences appear reversed/opposite (#13196, #13197, #13231), and the same issue also happens in English (#9798).\n• Pull buttons move in the opposite direction (#13225, #13232).',
+      ids: ['#9798', '#13176', '#13196', '#13197', '#13225', '#13231', '#13232'],
     ),
     _AiSummaryItem(
       title: 'T9 Search Limited to 3 Contacts',
-      summary: 'T9 search only displays the first 3 matching contacts instead of all matches.',
+      summary: '• T9 search only displays the first 3 matching contacts instead of all matches (e.g., if 8 contacts are named Santosh, only the first 3 appear).',
       ids: ['#14010'],
     ),
     _AiSummaryItem(
       title: 'Voicemail Bug (Reference AukDialer 0.9.5-alpha)',
-      summary: 'Voicemail handling bug needing fix per AukDialer 0.9.5-alpha.',
+      summary: '• Fix the voicemail handling bug using AukDialer 0.9.5-alpha as reference: https://github.com/Victor-root/AukDialer/releases/tag/0.9.5-alpha',
       ids: ['#13717'],
     ),
     _AiSummaryItem(
-      title: '"Recording Saved" Notification Click Broken & Wrong Filename',
-      summary: 'Clicking the "Recording saved" notification does nothing in latest beta, and incoming call recording filename issue persists.',
+      title: '"Recording Saved" Notification Click Broken & Filename Issue',
+      summary: '• Clicking on the "Recording saved" notification does nothing in the latest beta.\n• Incoming call recording actual filename issue remains unresolved.',
       ids: ['#14598'],
     ),
     _AiSummaryItem(
       title: '"Record Only When Call Answered" Toggle Broken',
-      summary: 'The "Record only when call answered" toggle no longer works.',
+      summary: '• The "Record only when call answered" toggle no longer works.',
       ids: ['#15071'],
     ),
     _AiSummaryItem(
       title: 'Fingerprint Prompt Asked on Exit of Call Recordings',
-      summary: 'Fingerprint lock asks for authentication both on entry and on exit; should only prompt on entry.',
+      summary: '• When locking call recordings with fingerprint authentication, it asks for fingerprint upon entry and again upon exit; it should only ask upon entry, not on exit.',
       ids: ['#14811'],
     ),
     _AiSummaryItem(
       title: 'Slow Loading & Incomplete Search for 21,000+ Recordings',
-      summary: 'On-demand folder scanning slows down large recording archives and returns incomplete search results (e.g., 4–5 out of 27).',
+      summary: '• On-demand folder scanning slows down large recording archives (21,000+ files / 9 GB+) and causes play icons in call logs to lag or fail to load.\n• Searching by number returns incomplete results (e.g., showing only 4–5 out of 27 recordings for a contact) even when all files follow the exact filename template.',
       ids: ['#15066', '#15238'],
     ),
     _AiSummaryItem(
       title: 'Stranger Mode Enabled by Default',
-      summary: 'Stranger mode is enabled by default even when the user never turned it on.',
+      summary: '• Stranger mode is enabled by default even when the user never turned it on in settings; it should be turned off by default.',
       ids: ['#14701'],
+    ),
+    _AiSummaryItem(
+      title: 'Bug Explanation Video',
+      summary: '• Attached small video explaining the bug.',
+      ids: ['#14231'],
     ),
   ];
 
   List<_AiSummaryItem> get _filteredAiSummaryItems {
-    final source = _aiSummaryTab == 'features' ? _aiFeaturesSummary : _aiBugsSummary;
+    final source = _aiSummaryTab == 'features' ? _currentAiFeatures : _currentAiBugs;
     final q = _searchQuery.trim().toLowerCase();
     if (q.isEmpty) return source;
     return source.where((item) {
@@ -1997,26 +2247,250 @@ Keywords=telegram;todo;tasks;
     );
   }
 
-  Future<void> _openAiSummaryHtml() async {
-    final candidates = [
-      '${kPaths.dataDir}/ai_summary.html',
-      '${Directory.current.path}/data/ai_summary.html',
-    ];
-    for (final path in candidates) {
-      if (File(path).existsSync()) {
-        await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
+  void _jumpToOriginalMessage(String msgIdStr) {
+    final targetId = int.tryParse(msgIdStr.replaceFirst('#', '').trim());
+    if (targetId == null) return;
+
+    final inMessages = _messages.any((m) => m['type'] == 'message' && m['id'] == targetId);
+    final inArchived = !inMessages && _archived.any((m) => m['type'] == 'message' && m['id'] == targetId);
+    if (!inMessages && !inArchived) {
+      _toast('Message $msgIdStr not found.');
+      return;
+    }
+
+    _highlightTimer?.cancel();
+    setState(() {
+      _filter = inMessages ? NavFilter.all : NavFilter.archived;
+      _searchQuery = '';
+      _searchCtrl.clear();
+      _highlightedMessageId = targetId;
+      _builtMinIndex = 999999;
+      _builtMaxIndex = -1;
+    });
+
+    _highlightTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted && _highlightedMessageId == targetId) {
+        setState(() => _highlightedMessageId = null);
+      }
+    });
+
+    final items = _filteredMessages;
+    final targetIndex = items.indexWhere((m) => m['id'] == targetId);
+    if (targetIndex == -1) return;
+
+    void convergeScroll(int attempt) {
+      if (!mounted) return;
+      final ctx = _highlightedCardKey.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+          alignment: 0.2,
+        );
         return;
       }
+      if (!_feedScrollCtrl.hasClients || attempt > 15) return;
+      final pos = _feedScrollCtrl.position;
+      if (attempt == 0) {
+        final est = (targetIndex / items.length) * pos.maxScrollExtent;
+        _builtMinIndex = 999999;
+        _builtMaxIndex = -1;
+        _feedScrollCtrl.jumpTo(est.clamp(0.0, pos.maxScrollExtent));
+      } else {
+        final step = pos.viewportDimension * 0.7;
+        final next = targetIndex < _builtMinIndex ? pos.pixels - step : pos.pixels + step;
+        _builtMinIndex = 999999;
+        _builtMaxIndex = -1;
+        _feedScrollCtrl.jumpTo(next.clamp(0.0, pos.maxScrollExtent));
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) => convergeScroll(attempt + 1));
     }
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('ai_summary.html not found in data folder.')),
-    );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => convergeScroll(0));
+  }
+
+  Future<void> _refreshAiSummaryWithGemini() async {
+    final apiKey = kPaths.geminiApiKey.trim();
+    if (apiKey.isEmpty) {
+      _toast('Please enter your Gemini API key in Settings first.');
+      return;
+    }
+    if (_messages.isEmpty && _archived.isEmpty) {
+      _toast('No chat messages loaded to analyze.');
+      return;
+    }
+
+    setState(() {
+      _aiRefreshing = true;
+      _aiLastError = null;
+    });
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final allMsgs = [..._messages, ..._archived]
+          .where((m) => m['type'] == 'message')
+          .toList()
+        ..sort((a, b) => (a['id'] as int).compareTo(b['id'] as int));
+
+      final chatBuf = StringBuffer();
+      for (final m in allMsgs) {
+        final id = m['id'];
+        final from = (m['from_name'] ?? 'Unknown').toString();
+        final date = (m['full_date'] ?? m['time'] ?? '').toString();
+        final text = (m['plain_text'] ?? '').toString().trim();
+        final fwd = m['forwarded'] as Map<String, dynamic>?;
+        final fFrom = (fwd?['from_name'] ?? '').toString();
+        final fText = (fwd?['plain_text'] ?? '').toString().trim();
+        final media = [
+          ...((m['media'] as List?) ?? const []),
+          ...((fwd?['media'] as List?) ?? const []),
+        ];
+        final mediaDesc = media.map((x) => x['kind']?.toString() ?? 'media').join(', ');
+
+        chatBuf.writeln('--- Message #$id | From: $from | Date: $date${mediaDesc.isNotEmpty ? ' | Media: [$mediaDesc]' : ''} ---');
+        if (text.isNotEmpty) chatBuf.writeln('Text: $text');
+        if (fwd != null) {
+          chatBuf.writeln('Forwarded from $fFrom: $fText');
+        }
+      }
+
+      String htmlContext = '';
+      for (final candidate in [
+        '${kPaths.dataDir}/ai_summary.html',
+        '${Directory.current.path}/data/ai_summary.html',
+      ]) {
+        final f = File(candidate);
+        if (await f.exists()) {
+          htmlContext = await f.readAsString();
+          break;
+        }
+      }
+
+      final prompt = '''
+You are an expert Android & desktop software product analyst reviewing a Telegram To-Do topic chat for Ever Dialer, Ever SMS, Ever Haptics, Ever Notif Shade, and related apps.
+
+CRITICAL INSTRUCTIONS — READ CAREFULLY:
+1. DO NOT summarize, shorten, or omit ANY information.
+2. Read EVERY SINGLE message from the complete chat log below AND review the existing ai_summary.html context.
+3. Explain everything neatly in clear, easy-to-understand, comprehensive bullet points ("points" array) so the developer can understand every requirement, bug, edge case, and UI/UX detail completely without having to re-read raw chat messages.
+4. Preserve EVERY detail:
+   - Every message ID (e.g. "#15066") in the "ids" array.
+   - Every URL / GitHub repo / F-Droid link / Telegram link verbatim.
+   - Every referenced app name (e.g. AukDialer, Quik SMS, ClearSMS, Flash Dim, Rivo Dialer, Spectra, Whisper.cpp, Shizuku, etc.).
+   - Every requested setting, toggle, style option, color palette, threshold (e.g. 30s/1min, <5s, 21,000+ recordings), Android version (Android 10/11), and reproduction step (e.g. swiping from Recents fixes first outgoing call).
+   - Every media-only or screenshot/video-attached message so its attachment is never lost.
+5. Classify items cleanly into two arrays:
+   - "features": New feature requests, UI/UX improvements, integrations, visual/logo references, and enhancements.
+   - "bugs": Crashes, audio/Bluetooth/Android Auto routing issues, lag, broken toggles, UI glitches, RTL/layout issues, missing settings, and notification/badge bugs.
+   - If a single message contains both a feature request and a bug report, put the feature points under "features" and the bug points under "bugs", referencing that message ID in both.
+6. Return ONLY valid JSON with this exact schema:
+{
+  "features": [
+    {
+      "title": "Descriptive Feature Title",
+      "points": [
+        "Detailed explanation point 1...",
+        "Detailed explanation point 2..."
+      ],
+      "ids": ["#1234", "#5678"]
+    }
+  ],
+  "bugs": [
+    {
+      "title": "Descriptive Bug Title",
+      "points": [
+        "Detailed explanation point 1..."
+      ],
+      "ids": ["#9999"]
+    }
+  ]
+}
+
+=== COMPLETE CHAT MESSAGES (${allMsgs.length} messages) ===
+${chatBuf.toString()}
+
+=== EXISTING ai_summary.html CONTEXT ===
+${htmlContext.isEmpty ? '(No ai_summary.html found)' : htmlContext}
+''';
+
+      const model = 'gemini-4-hydrogen';
+      final uri = Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent');
+      final req = await client.postUrl(uri).timeout(const Duration(seconds: 15));
+      req.headers.set('Content-Type', 'application/json; charset=utf-8');
+      req.headers.set('x-goog-api-key', apiKey);
+      req.write(jsonEncode({
+        'contents': [
+          {
+            'parts': [
+              {'text': prompt}
+            ]
+          }
+        ],
+        'generationConfig': {
+          'responseMimeType': 'application/json',
+          'temperature': 0.2,
+          'maxOutputTokens': 65536,
+        },
+      }));
+
+      final res = await req.close().timeout(const Duration(seconds: 90));
+      final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 30));
+      if (res.statusCode != 200) {
+        throw Exception('HTTP ${res.statusCode} ($model): $body');
+      }
+      final responseJson = jsonDecode(body) as Map<String, dynamic>;
+
+      final candidates = responseJson['candidates'] as List?;
+      final parts = candidates?.firstOrNull?['content']?['parts'] as List?;
+      final rawText = (parts?.firstOrNull?['text'] ?? '').toString().trim();
+      if (rawText.isEmpty) {
+        throw Exception('Gemini returned an empty response.');
+      }
+
+      final cleaned = rawText
+          .replaceAll(RegExp(r'^```json\s*'), '')
+          .replaceAll(RegExp(r'\s*```$'), '')
+          .trim();
+      final parsed = jsonDecode(cleaned) as Map<String, dynamic>;
+      final nextFeatures = _parseAiSummaryList(parsed['features']);
+      final nextBugs = _parseAiSummaryList(parsed['bugs']);
+
+      if (nextFeatures.isEmpty && nextBugs.isEmpty) {
+        throw Exception('Parsed 0 features and 0 bugs from Gemini response.');
+      }
+
+      final cacheFile = File('${kPaths.dataDir}/ai_summary_cache.json');
+      await cacheFile.parent.create(recursive: true);
+      await cacheFile.writeAsString(const JsonEncoder.withIndent('  ').convert(parsed));
+
+      if (!mounted) return;
+      setState(() {
+        _dynamicAiFeatures = nextFeatures;
+        _dynamicAiBugs = nextBugs;
+        _aiLastUpdated = DateTime.now();
+        _aiLastError = null;
+      });
+      _toast('AI Summary refreshed (${nextFeatures.length} features, ${nextBugs.length} bugs).');
+    } catch (e) {
+      if (mounted) {
+        setState(() => _aiLastError = e.toString());
+        _toast('Gemini refresh failed: $e');
+      }
+    } finally {
+      client.close(force: true);
+      if (mounted) setState(() => _aiRefreshing = false);
+    }
   }
 
   Widget _buildAiSummaryView(ColorScheme cs) {
     final items = _filteredAiSummaryItems;
     final isFeatures = _aiSummaryTab == 'features';
+    final msgById = <int, Map<String, dynamic>>{
+      for (final m in _archived)
+        if (m['id'] is int) m['id'] as int: m,
+      for (final m in _messages)
+        if (m['id'] is int) m['id'] as int: m,
+    };
 
     return Column(
       children: [
@@ -2035,7 +2509,7 @@ Keywords=telegram;todo;tasks;
                   children: [
                     _AiPillButton(
                       label: 'Features',
-                      count: _aiFeaturesSummary.length,
+                      count: _currentAiFeatures.length,
                       selected: isFeatures,
                       activeColor: cs.primary,
                       onTap: () => setState(() => _aiSummaryTab = 'features'),
@@ -2043,7 +2517,7 @@ Keywords=telegram;todo;tasks;
                     const SizedBox(width: 4),
                     _AiPillButton(
                       label: 'Bugs',
-                      count: _aiBugsSummary.length,
+                      count: _currentAiBugs.length,
                       selected: !isFeatures,
                       activeColor: cs.error,
                       onTap: () => setState(() => _aiSummaryTab = 'bugs'),
@@ -2052,14 +2526,67 @@ Keywords=telegram;todo;tasks;
                 ),
               ),
               const Spacer(),
+              if (_aiLastUpdated != null && !_aiRefreshing)
+                Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: Text(
+                    'Updated ${_aiLastUpdated!.hour.toString().padLeft(2, '0')}:${_aiLastUpdated!.minute.toString().padLeft(2, '0')}',
+                    style: TextStyle(fontSize: 12, color: cs.onSurface.withValues(alpha: 0.55)),
+                  ),
+                ),
               FilledButton.tonalIcon(
-                onPressed: _openAiSummaryHtml,
-                icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                label: const Text('Open HTML'),
+                onPressed: _aiRefreshing ? null : _refreshAiSummaryWithGemini,
+                icon: _aiRefreshing
+                    ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.refresh_rounded, size: 17),
+                label: Text(_aiRefreshing ? 'Refreshing...' : 'Refresh'),
               ),
             ],
           ),
         ),
+        if (_aiRefreshing)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const LinearProgressIndicator(minHeight: 3),
+                const SizedBox(height: 6),
+                Text(
+                  'Reading all ${_messages.length + _archived.length} chat messages & ai_summary.html with gemini-4-hydrogen...',
+                  style: TextStyle(fontSize: 12, color: cs.onSurface.withValues(alpha: 0.65)),
+                ),
+              ],
+            ),
+          ),
+        if (_aiLastError != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: cs.error.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.error_outline_rounded, size: 18, color: cs.error),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: SelectableText(
+                      _aiLastError!,
+                      style: TextStyle(fontSize: 12.5, color: cs.error),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.close, size: 16, color: cs.error),
+                    onPressed: () => setState(() => _aiLastError = null),
+                  ),
+                ],
+              ),
+            ),
+          ),
         Expanded(
           child: items.isEmpty
               ? Center(
@@ -2073,6 +2600,20 @@ Keywords=telegram;todo;tasks;
                   itemCount: items.length,
                   itemBuilder: (ctx, index) {
                     final item = items[index];
+                    final mediaItems = <dynamic>[];
+                    for (final msgIdStr in item.ids) {
+                      final parsedId = int.tryParse(msgIdStr.replaceFirst('#', '').trim());
+                      final m = parsedId != null ? msgById[parsedId] : null;
+                      if (m != null) {
+                        final fwd = m['forwarded'] as Map<String, dynamic>?;
+                        if (fwd?['media'] is List) {
+                          mediaItems.addAll(fwd!['media'] as List);
+                        }
+                        if (m['media'] is List) {
+                          mediaItems.addAll(m['media'] as List);
+                        }
+                      }
+                    }
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Card(
@@ -2112,6 +2653,7 @@ Keywords=telegram;todo;tasks;
                                 item.summary,
                                 style: TextStyle(fontSize: 13.5, height: 1.5, color: cs.onSurface.withValues(alpha: 0.9)),
                               ),
+                              if (mediaItems.isNotEmpty) _buildMediaList(mediaItems),
                               const SizedBox(height: 10),
                               Wrap(
                                 spacing: 8,
@@ -2144,6 +2686,22 @@ Keywords=telegram;todo;tasks;
                                               Icons.copy_rounded,
                                               size: 13,
                                               color: (isFeatures ? cs.primary : cs.error).withValues(alpha: 0.85),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 2),
+                                        Tooltip(
+                                          message: 'Open in All Messages',
+                                          child: InkWell(
+                                            borderRadius: BorderRadius.circular(12),
+                                            onTap: () => _jumpToOriginalMessage(msgId),
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(2),
+                                              child: Icon(
+                                                Icons.arrow_forward_rounded,
+                                                size: 14,
+                                                color: (isFeatures ? cs.primary : cs.error).withValues(alpha: 0.85),
+                                              ),
                                             ),
                                           ),
                                         ),

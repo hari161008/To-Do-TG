@@ -506,14 +506,52 @@ async def cmd_refresh() -> dict:
                     "forwarded": forwarded,
                 })
 
-            if new_msgs:
+            # Also check existing messages for edits or reaction updates
+            updated = 0
+            msg_by_id = {m["id"]: m for m in payload["messages"] if isinstance(m.get("id"), int)}
+            existing_id_list = list(msg_by_id.keys())
+            for i in range(0, len(existing_id_list), 100):
+                batch_ids = existing_id_list[i:i + 100]
+                print(f"PROGRESS:Checking edits ({min(i + len(batch_ids), len(existing_id_list))}/{len(existing_id_list)})…", file=sys.stderr, flush=True)
+                fetched = await client.get_messages(entity, ids=batch_ids)
+                for msg in fetched:
+                    if msg is None:
+                        continue
+                    stored = msg_by_id.get(msg.id)
+                    if not stored:
+                        continue
+
+                    new_reactions = []
+                    if msg.reactions and msg.reactions.results:
+                        for res in msg.reactions.results:
+                            new_reactions.append({"emoji": getattr(res.reaction, "emoticon", None) or "👍", "count": res.count})
+
+                    raw_text = (msg.message or "").strip()
+                    changed = False
+                    if stored.get("forwarded") is not None and msg.fwd_from:
+                        if stored["forwarded"].get("plain_text", "") != raw_text:
+                            stored["forwarded"]["plain_text"] = raw_text
+                            changed = True
+                    else:
+                        if stored.get("plain_text", "") != raw_text:
+                            stored["plain_text"] = raw_text
+                            changed = True
+
+                    if stored.get("reactions", []) != new_reactions:
+                        stored["reactions"] = new_reactions
+                        changed = True
+
+                    if changed:
+                        updated += 1
+
+            if new_msgs or updated > 0:
                 payload["messages"].extend(new_msgs)
                 save_json(MESSAGES_FILE, payload)
                 write_todos_md()
 
             cfg["last_sync"] = datetime.now().strftime("%d %b %Y, %H:%M:%S")
             save_json(CONFIG_FILE, cfg)
-            return {"ok": True, "added": len(new_msgs), "total": len(payload["messages"]), "last_sync": cfg["last_sync"]}
+            return {"ok": True, "added": len(new_msgs), "updated": updated, "total": len(payload["messages"]), "last_sync": cfg["last_sync"]}
         except FloodWaitError as exc:
             return {"ok": False, "error": f"Rate limited by Telegram. Please wait {exc.seconds}s."}
         except Exception as exc:
