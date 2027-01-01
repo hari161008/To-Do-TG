@@ -2345,7 +2345,15 @@ Keywords=telegram;todo;tasks;
   }
 
   Future<void> _openExternal(String path) async {
-    await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
+    if (path.isEmpty || !File(path).existsSync()) {
+      _toast('File not found.');
+      return;
+    }
+    try {
+      await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
+    } catch (e) {
+      _toast('Could not open file: $e');
+    }
   }
 
   @override
@@ -2931,8 +2939,156 @@ Keywords=telegram;todo;tasks;
               builder: (context, snapshot) => buildVideoThumbCard(snapshot.data),
             );
           }
-          return Chip(label: Text('${item['title'] ?? 'Media'}'));
+          return _buildFileAttachmentChip(item);
         }).toList(),
+      ),
+    );
+  }
+
+  IconData _fileAttachmentIcon(String fileName) {
+    final lower = fileName.toLowerCase();
+    final dot = lower.lastIndexOf('.');
+    final ext = dot != -1 ? lower.substring(dot + 1) : '';
+    switch (ext) {
+      case 'pdf':
+        return Icons.picture_as_pdf_outlined;
+      case 'zip':
+      case 'tar':
+      case 'gz':
+      case '7z':
+      case 'rar':
+      case 'bz2':
+      case 'xz':
+        return Icons.folder_zip_outlined;
+      case 'mp3':
+      case 'wav':
+      case 'ogg':
+      case 'opus':
+      case 'flac':
+      case 'm4a':
+      case 'aac':
+        return Icons.audio_file_outlined;
+      case 'png':
+      case 'jpg':
+      case 'jpeg':
+      case 'gif':
+      case 'webp':
+      case 'bmp':
+      case 'svg':
+        return Icons.image_outlined;
+      case 'xls':
+      case 'xlsx':
+      case 'ods':
+      case 'csv':
+        return Icons.table_chart_outlined;
+      case 'apk':
+      case 'deb':
+      case 'rpm':
+      case 'appimage':
+      case 'exe':
+      case 'sh':
+        return Icons.install_desktop_outlined;
+      case 'txt':
+      case 'md':
+      case 'log':
+      case 'json':
+      case 'xml':
+      case 'yaml':
+      case 'yml':
+      case 'doc':
+      case 'docx':
+      case 'odt':
+      case 'rtf':
+        return Icons.description_outlined;
+      default:
+        return Icons.insert_drive_file_outlined;
+    }
+  }
+
+  Widget _buildFileAttachmentChip(Map<String, dynamic> item) {
+    final cs = Theme.of(context).colorScheme;
+    final path = (item['path'] ?? '').toString();
+    final rawTitle = (item['title'] ?? '').toString();
+    final strippedTitle = rawTitle.replaceFirst(RegExp(r'^tg_\d+_'), '');
+    final displayName = strippedTitle.isNotEmpty
+        ? strippedTitle
+        : (rawTitle.isNotEmpty
+            ? rawTitle
+            : (path.isNotEmpty ? path.split('/').last : 'Attachment'));
+    final size = (item['size'] ?? '').toString();
+    final status = (item['status'] ?? '').toString();
+    final subtitle = size.isNotEmpty ? size : status;
+    final hasFile = path.isNotEmpty && File(path).existsSync();
+
+    return Tooltip(
+      message: path.isNotEmpty
+          ? (hasFile ? 'Open $displayName' : 'File not found: $displayName')
+          : displayName,
+      child: Material(
+        color: cs.surfaceContainerHigh,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.5)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: path.isNotEmpty ? () => _openExternal(path) : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(_fileAttachmentIcon(displayName), size: 18, color: cs.primary),
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 280),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                      if (subtitle.isNotEmpty)
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (path.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Icon(Icons.open_in_new_rounded, size: 15, color: cs.onSurfaceVariant),
+                  const SizedBox(width: 4),
+                  Tooltip(
+                    message: 'Copy file',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () => _copyFileToClipboard(path, label: 'File'),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(Icons.copy_rounded, size: 15, color: cs.onSurfaceVariant),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
