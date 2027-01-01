@@ -115,6 +115,171 @@ class AppPaths {
 
 final AppPaths kPaths = AppPaths();
 
+class MoveDataResult {
+  final int filesCopied;
+  final String? deleteError;
+  const MoveDataResult({required this.filesCopied, this.deleteError});
+}
+
+String normalizeFolderPath(String path) {
+  var p = Directory(path.trim()).absolute.path;
+  while (p.length > 1 && p.endsWith('/')) {
+    p = p.substring(0, p.length - 1);
+  }
+  return p;
+}
+
+bool isSameOrSubdirectory(String parent, String candidate) {
+  final p = normalizeFolderPath(parent);
+  final c = normalizeFolderPath(candidate);
+  if (c == p) return true;
+  final prefix = p == '/' ? '/' : '$p/';
+  return c.startsWith(prefix);
+}
+
+String _entityBasename(String entityPath) {
+  var p = entityPath;
+  while (p.length > 1 && p.endsWith('/')) {
+    p = p.substring(0, p.length - 1);
+  }
+  final idx = p.lastIndexOf('/');
+  return idx >= 0 ? p.substring(idx + 1) : p;
+}
+
+Future<int> _copyAndVerifyDirectory(Directory src, Directory dst) async {
+  await dst.create(recursive: true);
+  int count = 0;
+  final entities = await src.list(recursive: false, followLinks: false).toList();
+  for (final entity in entities) {
+    final name = _entityBasename(entity.path);
+    if (name.isEmpty) continue;
+    final targetPath = '${dst.path}/$name';
+    if (entity is File) {
+      final expectedLen = await entity.length();
+      final copied = await entity.copy(targetPath);
+      if (!await copied.exists() || await copied.length() != expectedLen) {
+        throw Exception('File verification failed for $targetPath');
+      }
+      count++;
+    } else if (entity is Directory) {
+      count += await _copyAndVerifyDirectory(entity, Directory(targetPath));
+    } else if (entity is Link) {
+      final target = await entity.target();
+      final dstLink = Link(targetPath);
+      if (await dstLink.exists()) await dstLink.delete();
+      await dstLink.create(target, recursive: true);
+      count++;
+    }
+  }
+  return count;
+}
+
+Future<void> rewriteMovedMediaPaths(String dirPath, String oldBase, String newBase) async {
+  final oldNorm = normalizeFolderPath(oldBase);
+  final newNorm = normalizeFolderPath(newBase);
+  final oldPrefix = oldNorm == '/' ? '/' : '$oldNorm/';
+
+  String rewrite(String raw) {
+    if (raw == oldNorm) return newNorm;
+    if (raw.startsWith(oldPrefix)) {
+      return '$newNorm/${raw.substring(oldPrefix.length)}';
+    }
+    return raw;
+  }
+
+  bool rewriteMediaList(dynamic list) {
+    if (list is! List) return false;
+    bool changed = false;
+    for (final item in list) {
+      if (item is! Map) continue;
+      for (final key in ['path', 'thumb']) {
+        final val = item[key];
+        if (val is String && val.isNotEmpty) {
+          final updated = rewrite(val);
+          if (updated != val) {
+            item[key] = updated;
+            changed = true;
+          }
+        }
+      }
+    }
+    return changed;
+  }
+
+  bool rewriteMessages(List<dynamic> msgs) {
+    bool changed = false;
+    for (final m in msgs) {
+      if (m is! Map) continue;
+      if (rewriteMediaList(m['media'])) changed = true;
+      final fwd = m['forwarded'];
+      if (fwd is Map && rewriteMediaList(fwd['media'])) changed = true;
+    }
+    return changed;
+  }
+
+  final msgFile = File('$newNorm/messages.json');
+  if (await msgFile.exists()) {
+    try {
+      final decoded = jsonDecode(await msgFile.readAsString());
+      if (decoded is Map<String, dynamic> && decoded['messages'] is List) {
+        if (rewriteMessages(decoded['messages'] as List)) {
+          await msgFile.writeAsString(const JsonEncoder.withIndent('  ').convert(decoded));
+        }
+      }
+    } catch (_) {}
+  }
+
+  final archFile = File('$newNorm/archived.json');
+  if (await archFile.exists()) {
+    try {
+      final decoded = jsonDecode(await archFile.readAsString());
+      if (decoded is List && rewriteMessages(decoded)) {
+        await archFile.writeAsString(const JsonEncoder.withIndent('  ').convert(decoded));
+      }
+    } catch (_) {}
+  }
+}
+
+Future<MoveDataResult> moveDataDirectory(
+  String oldDirRaw,
+  String newDirRaw, {
+  Future<void> Function()? onBeforeDelete,
+}) async {
+  final oldDir = normalizeFolderPath(oldDirRaw);
+  final newDir = normalizeFolderPath(newDirRaw);
+
+  if (oldDir == newDir) {
+    throw ArgumentError('Source and destination folders are the same.');
+  }
+  if (isSameOrSubdirectory(oldDir, newDir)) {
+    throw ArgumentError('Destination cannot be inside the source folder.');
+  }
+
+  final srcDir = Directory(oldDir);
+  final dstDir = Directory(newDir);
+  await dstDir.create(recursive: true);
+
+  int copied = 0;
+  if (await srcDir.exists()) {
+    copied = await _copyAndVerifyDirectory(srcDir, dstDir);
+    await rewriteMovedMediaPaths(newDir, oldDir, newDir);
+  }
+
+  if (onBeforeDelete != null) {
+    await onBeforeDelete();
+  }
+
+  String? deleteError;
+  if (await srcDir.exists()) {
+    try {
+      await srcDir.delete(recursive: true);
+    } catch (e) {
+      deleteError = e.toString();
+    }
+  }
+  return MoveDataResult(filesCopied: copied, deleteError: deleteError);
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   PaintingBinding.instance.imageCache.maximumSize = 80;
@@ -815,6 +980,7 @@ Keywords=telegram;todo;tasks;
   }
 
   Future<void> _changeDataFolder() async {
+    if (_busy) return;
     final chosen = await _pickFolderNative('Choose To-Do Data Folder');
     if (chosen == null || chosen.isEmpty) return;
     await kPaths.saveDataDir(chosen);
@@ -827,6 +993,125 @@ Keywords=telegram;todo;tasks;
     await _loadLocalData();
     await _checkStatus();
     _toast('Switched folder to $chosen');
+  }
+
+  Future<void> _moveDataFolder() async {
+    if (_busy) return;
+    final chosen = await _pickFolderNative('Move Data Folder To');
+    if (chosen == null || chosen.isEmpty) return;
+
+    final oldDir = normalizeFolderPath(kPaths.dataDir);
+    final newDir = normalizeFolderPath(chosen);
+
+    if (oldDir == newDir) {
+      _toast('Selected folder is already the current data folder.');
+      return;
+    }
+    if (isSameOrSubdirectory(oldDir, newDir)) {
+      _toast('Cannot move data into a subfolder of the current data folder.');
+      return;
+    }
+    final oldBaseName = oldDir.split('/').last;
+    if (isSameOrSubdirectory(newDir, oldDir) &&
+        oldBaseName.isNotEmpty &&
+        await Directory('$oldDir/$oldBaseName').exists()) {
+      _toast('Cannot move into a parent folder that conflicts with "$oldBaseName".');
+      return;
+    }
+
+    final dstDir = Directory(newDir);
+    final dstExists = await dstDir.exists();
+    final dstNotEmpty = dstExists && (await dstDir.list(followLinks: false).take(1).toList()).isNotEmpty;
+
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Move Data Folder'),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('All chat contents, media, and session files will be safely copied to the new folder, verified, and then the old folder will be deleted.'),
+              const SizedBox(height: 12),
+              Text('From: $oldDir', style: const TextStyle(fontSize: 12)),
+              const SizedBox(height: 4),
+              Text('To: $newDir', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              if (dstNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Warning: The destination folder is not empty. Existing files with the same names may be overwritten.',
+                  style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.error),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Move')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _busy = true);
+    bool progressOpen = false;
+    if (mounted) {
+      progressOpen = true;
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => const AlertDialog(
+          content: Row(
+            children: [
+              SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
+              SizedBox(width: 16),
+              Expanded(child: Text('Moving chat contents and verifying files…')),
+            ],
+          ),
+        ),
+      );
+    }
+
+    try {
+      FileImage(File('$oldDir/chat_avatar.jpg')).evict();
+      final result = await moveDataDirectory(
+        oldDir,
+        newDir,
+        onBeforeDelete: () => kPaths.saveDataDir(newDir),
+      );
+
+      if (progressOpen && mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        progressOpen = false;
+      }
+
+      _messages = [];
+      _archived = [];
+      _localMeta = {};
+      _dynamicAiFeatures = [];
+      _dynamicAiBugs = [];
+      _lastSync = '';
+      await _loadLocalData();
+      await _checkStatus();
+
+      if (result.deleteError != null) {
+        _toast('Moved to $newDir, but could not fully delete old folder: ${result.deleteError}');
+      } else {
+        _toast('Moved ${result.filesCopied} files to $newDir and deleted old folder.');
+      }
+    } catch (e) {
+      if (progressOpen && mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        progressOpen = false;
+      }
+      _toast('Move failed (old folder kept intact): $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _openSettingsPage() async {
@@ -886,17 +1171,38 @@ Keywords=telegram;todo;tasks;
                 const SizedBox(height: 18),
                 const _SidebarSectionLabel('Storage'),
                 Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.folder_outlined),
-                    title: const Text('Data Folder'),
-                    subtitle: Text(kPaths.dataDir, maxLines: 2, overflow: TextOverflow.ellipsis),
-                    trailing: FilledButton.tonal(
-                      onPressed: () async {
-                        await _changeDataFolder();
-                        if (ctx.mounted) setPage(() {});
-                      },
-                      child: const Text('Change'),
-                    ),
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.folder_outlined),
+                        title: const Text('Data Folder'),
+                        subtitle: Text(kPaths.dataDir, maxLines: 2, overflow: TextOverflow.ellipsis),
+                        trailing: FilledButton.tonal(
+                          onPressed: _busy
+                              ? null
+                              : () async {
+                                  await _changeDataFolder();
+                                  if (ctx.mounted) setPage(() {});
+                                },
+                          child: const Text('Change'),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.drive_file_move_outlined),
+                        title: const Text('Move'),
+                        subtitle: const Text('Move all chat contents to a new folder and delete the old one'),
+                        trailing: FilledButton.tonal(
+                          onPressed: _busy
+                              ? null
+                              : () async {
+                                  await _moveDataFolder();
+                                  if (ctx.mounted) setPage(() {});
+                                },
+                          child: const Text('Move'),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 18),
@@ -1304,7 +1610,12 @@ Keywords=telegram;todo;tasks;
       if (remote) args.add('--remote');
       final res = await _runBridge(args);
       if (res['ok'] == true) {
-        _selectedIds.removeAll(ids);
+        if (_batchMode) {
+          _batchMode = false;
+          _selectedIds.clear();
+        } else {
+          _selectedIds.removeAll(ids);
+        }
         await _loadLocalData();
         await _pruneDeletedFromAiCache(ids);
         _toast('Deleted ${ids.length} message(s)${remote ? " from Telegram" : ""}.');
@@ -1396,6 +1707,7 @@ Keywords=telegram;todo;tasks;
     _messages = [];
     _archived = [];
     _localMeta = {};
+    _batchMode = false;
     _selectedIds.clear();
   }
 
@@ -2301,15 +2613,21 @@ Keywords=telegram;todo;tasks;
                         icon: const Icon(Icons.check_box_outlined, size: 17),
                         label: const Text('Select'),
                       ),
-                      if (_batchMode && _selectedIds.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(backgroundColor: cs.error, foregroundColor: Colors.white),
-                          onPressed: _busy ? null : () => _confirmDelete(_selectedIds.toList()),
-                          icon: const Icon(Icons.delete_outline_rounded, size: 17),
-                          label: Text('Delete (${_selectedIds.length})'),
-                        ),
-                      ],
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        child: (_batchMode && _selectedIds.isNotEmpty)
+                            ? Padding(
+                                padding: const EdgeInsets.only(left: 8),
+                                child: FilledButton.icon(
+                                  style: FilledButton.styleFrom(backgroundColor: cs.error, foregroundColor: Colors.white),
+                                  onPressed: _busy ? null : () => _confirmDelete(_selectedIds.toList()),
+                                  icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                                  label: Text('Delete (${_selectedIds.length})'),
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
                       const SizedBox(width: 6),
                       IconButton(
                         onPressed: _openSettingsPage,
@@ -2722,6 +3040,56 @@ Keywords=telegram;todo;tasks;
     );
   }
 
+  void _toggleMessageSelection(int id) {
+    setState(() {
+      if (!_selectedIds.add(id)) {
+        _selectedIds.remove(id);
+      }
+    });
+  }
+
+  Widget _buildAnimatedSelectCheckbox(int id, {bool compact = false}) {
+    final checkbox = Checkbox(
+      value: _selectedIds.contains(id),
+      onChanged: (_) => _toggleMessageSelection(id),
+    );
+    final content = compact
+        ? Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: SizedBox(width: 24, height: 24, child: checkbox),
+          )
+        : Padding(
+            padding: const EdgeInsets.only(right: 4, top: 6),
+            child: checkbox,
+          );
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: _batchMode ? 1.0 : 0.0),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      child: content,
+      builder: (context, value, child) {
+        if (value == 0) return const SizedBox.shrink();
+        return IgnorePointer(
+          ignoring: !_batchMode,
+          child: ClipRect(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: value,
+              child: Opacity(
+                opacity: value.clamp(0.0, 1.0),
+                child: Transform.scale(
+                  scale: 0.8 + 0.2 * value,
+                  child: child,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildMessageContent(Map<String, dynamic> m, {required bool isReply}) {
     final cs = Theme.of(context).colorScheme;
     final id = m['id'] as int;
@@ -2737,24 +3105,7 @@ Keywords=telegram;todo;tasks;
       children: [
         Row(
           children: [
-            if (_batchMode && isReply)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: Checkbox(
-                    value: _selectedIds.contains(id),
-                    onChanged: (v) => setState(() {
-                      if (v == true) {
-                        _selectedIds.add(id);
-                      } else {
-                        _selectedIds.remove(id);
-                      }
-                    }),
-                  ),
-                ),
-              ),
+            if (isReply) _buildAnimatedSelectCheckbox(id, compact: true),
             if (isReply)
               Padding(
                 padding: const EdgeInsets.only(right: 6),
@@ -2874,6 +3225,7 @@ Keywords=telegram;todo;tasks;
           final reply = replies[i];
           final replyId = reply['id'] as int;
           final isHighlighted = _messageGroupIds(reply).contains(_highlightedMessageId);
+          final isSelected = _batchMode && _selectedIds.contains(replyId);
           final hasNextSibling = i < replies.length - 1;
           final childReplies = _buildNestedReplies(replyId, repliesByParent, depth: depth + 1);
 
@@ -2893,24 +3245,38 @@ Keywords=telegram;todo;tasks;
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.only(top: 10),
-                    child: Container(
-                      key: isHighlighted ? _highlightedCardKey : null,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: isHighlighted
-                            ? Color.alphaBlend(cs.primary.withValues(alpha: 0.24), cs.surface)
-                            : cs.primary.withValues(alpha: 0.11),
-                        borderRadius: BorderRadius.circular(14),
-                        border: isHighlighted
-                            ? Border.all(color: cs.primary, width: 2)
-                            : null,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _buildMessageContent(reply, isReply: true),
-                          ...childReplies,
-                        ],
+                    child: MouseRegion(
+                      cursor: _batchMode ? SystemMouseCursors.click : MouseCursor.defer,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _batchMode ? () => _toggleMessageSelection(replyId) : null,
+                        child: Container(
+                          key: isHighlighted ? _highlightedCardKey : null,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: isHighlighted
+                                ? Color.alphaBlend(cs.primary.withValues(alpha: 0.24), cs.surface)
+                                : isSelected
+                                    ? Color.alphaBlend(cs.primary.withValues(alpha: 0.18), cs.surface)
+                                    : cs.primary.withValues(alpha: 0.11),
+                            borderRadius: BorderRadius.circular(14),
+                            border: isHighlighted
+                                ? Border.all(color: cs.primary, width: 2)
+                                : isSelected
+                                    ? Border.all(color: cs.primary, width: 1.5)
+                                    : null,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              AbsorbPointer(
+                                absorbing: _batchMode,
+                                child: _buildMessageContent(reply, isReply: true),
+                              ),
+                              ...childReplies,
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -2926,6 +3292,7 @@ Keywords=telegram;todo;tasks;
     final cs = Theme.of(context).colorScheme;
     final id = m['id'] as int;
     final isHighlighted = _messageGroupIds(m).contains(_highlightedMessageId);
+    final isSelected = _batchMode && _selectedIds.contains(id);
     final nestedReplies = _buildNestedReplies(id, repliesByParent);
 
     return Padding(
@@ -2934,36 +3301,43 @@ Keywords=telegram;todo;tasks;
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (_batchMode)
-            Checkbox(
-              value: _selectedIds.contains(id),
-              onChanged: (v) => setState(() {
-                if (v == true) {
-                  _selectedIds.add(id);
-                } else {
-                  _selectedIds.remove(id);
-                }
-              }),
-            ),
+          _buildAnimatedSelectCheckbox(id),
           Expanded(
-            child: Card(
-              shape: isHighlighted
-                  ? RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      side: BorderSide(color: cs.primary, width: 2),
-                    )
-                  : null,
-              color: isHighlighted
-                  ? Color.alphaBlend(cs.primary.withValues(alpha: 0.16), cs.surface)
-                  : cs.surface,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildMessageContent(m, isReply: false),
-                    ...nestedReplies,
-                  ],
+            child: MouseRegion(
+              cursor: _batchMode ? SystemMouseCursors.click : MouseCursor.defer,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _batchMode ? () => _toggleMessageSelection(id) : null,
+                child: Card(
+                  shape: isHighlighted
+                      ? RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          side: BorderSide(color: cs.primary, width: 2),
+                        )
+                      : isSelected
+                          ? RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                              side: BorderSide(color: cs.primary, width: 1.5),
+                            )
+                          : null,
+                  color: isHighlighted
+                      ? Color.alphaBlend(cs.primary.withValues(alpha: 0.16), cs.surface)
+                      : isSelected
+                          ? Color.alphaBlend(cs.primary.withValues(alpha: 0.10), cs.surface)
+                          : cs.surface,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        AbsorbPointer(
+                          absorbing: _batchMode,
+                          child: _buildMessageContent(m, isReply: false),
+                        ),
+                        ...nestedReplies,
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
