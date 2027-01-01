@@ -50,6 +50,10 @@ class AppPaths {
       dataDir = '$resolvedAppDir/data';
     }
 
+    // Pick Python with telethon installed: venv first, then system python3
+    final venvPy = '$home/.local/share/my_tg_todo_list/venv/bin/python3';
+    pythonBin = File(venvPy).existsSync() ? venvPy : 'python3';
+
     // Override with user-selected data folder if saved
     final sf = File(settingsFile);
     if (sf.existsSync()) {
@@ -60,30 +64,73 @@ class AppPaths {
           dataDir = saved;
           hasSavedDataDir = true;
         }
-        geminiApiKey = (cfg['gemini_api_key'] ?? '').toString().trim();
+        final encKey = (cfg['gemini_api_key_enc'] ?? '').toString().trim();
+        final plainKey = (cfg['gemini_api_key'] ?? '').toString().trim();
+        if (encKey.isNotEmpty) {
+          geminiApiKey = _decryptSecretSync(encKey, 'gemini_api_key');
+        } else if (plainKey.isNotEmpty) {
+          geminiApiKey = plainKey;
+          // Auto-migrate legacy plaintext gemini_api_key to AES-256-GCM encrypted token
+          unawaited(_writeSettings());
+        }
         final rawColor = cfg['custom_theme_color'];
         if (rawColor is int) customThemeColor = rawColor;
         if (cfg['dark_mode'] is bool) isDarkMode = cfg['dark_mode'] as bool;
         if (cfg['highlight_keywords'] is bool) highlightKeywords = cfg['highlight_keywords'] as bool;
       } catch (_) {}
     }
+  }
 
-    // Pick Python with telethon installed: venv first, then system python3
-    final venvPy = '$home/.local/share/my_tg_todo_list/venv/bin/python3';
-    pythonBin = File(venvPy).existsSync() ? venvPy : 'python3';
+  String _decryptSecretSync(String token, String purpose) {
+    if (token.isEmpty) return '';
+    if (!token.startsWith('v1:')) return token;
+    try {
+      final res = Process.runSync(
+        pythonBin,
+        [bridgeScript, 'decrypt-secret', '--purpose', purpose],
+        environment: {'MY_TG_SECRET_INPUT': token},
+      );
+      if (res.exitCode == 0) {
+        final decoded = jsonDecode(res.stdout.toString()) as Map<String, dynamic>;
+        if (decoded['ok'] == true) {
+          return (decoded['secret'] ?? '').toString().trim();
+        }
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  Future<String> _encryptSecret(String secret, String purpose) async {
+    if (secret.isEmpty) return '';
+    final res = await Process.run(
+      pythonBin,
+      [bridgeScript, 'encrypt-secret', '--purpose', purpose],
+      environment: {'MY_TG_SECRET_INPUT': secret},
+    );
+    if (res.exitCode == 0) {
+      final decoded = jsonDecode(res.stdout.toString()) as Map<String, dynamic>;
+      if (decoded['ok'] == true) {
+        return (decoded['token'] ?? '').toString().trim();
+      }
+    }
+    throw Exception('Failed to encrypt secret ($purpose): ${res.stderr}');
   }
 
   Future<void> _writeSettings() async {
     final sf = File(settingsFile);
     await sf.parent.create(recursive: true);
+    final encGemini = geminiApiKey.isNotEmpty
+        ? await _encryptSecret(geminiApiKey, 'gemini_api_key')
+        : '';
     final payload = <String, dynamic>{
       if (hasSavedDataDir) 'data_dir': dataDir,
-      if (geminiApiKey.isNotEmpty) 'gemini_api_key': geminiApiKey,
+      if (encGemini.isNotEmpty) 'gemini_api_key_enc': encGemini,
       if (customThemeColor != null) 'custom_theme_color': customThemeColor,
       'dark_mode': isDarkMode,
       'highlight_keywords': highlightKeywords,
     };
     await sf.writeAsString(const JsonEncoder.withIndent('  ').convert(payload));
+    await Process.run('chmod', ['600', settingsFile]);
   }
 
   Future<void> saveDataDir(String newDir) async {
@@ -791,7 +838,7 @@ Keywords=telegram;todo;tasks;
                         if (!File(venvPy).existsSync()) {
                           setDlg(() => statusText = 'Setting up Python Telethon environment…');
                           await Process.run('python3', ['-m', 'venv', '$home/.local/share/my_tg_todo_list/venv']);
-                          await Process.run('$home/.local/share/my_tg_todo_list/venv/bin/pip', ['install', '--quiet', 'telethon', 'beautifulsoup4']);
+                          await Process.run('$home/.local/share/my_tg_todo_list/venv/bin/pip', ['install', '--quiet', 'telethon', 'beautifulsoup4', 'cryptography']);
                         }
 
                         if (ctx.mounted) Navigator.pop(ctx);
@@ -1431,7 +1478,6 @@ Keywords=telegram;todo;tasks;
 
     final archFile = File('${kPaths.dataDir}/archived.json');
     final metaFile = File('${kPaths.dataDir}/local_meta.json');
-    final cfgFile = File('${kPaths.dataDir}/config.json');
 
     if (await msgFile.exists()) {
       final data = jsonDecode(await msgFile.readAsString()) as Map<String, dynamic>;
@@ -1443,10 +1489,6 @@ Keywords=telegram;todo;tasks;
     }
     if (await metaFile.exists()) {
       _localMeta = Map<String, dynamic>.from(jsonDecode(await metaFile.readAsString()));
-    }
-    if (await cfgFile.exists()) {
-      final cfg = jsonDecode(await cfgFile.readAsString()) as Map<String, dynamic>;
-      _lastSync = (cfg['last_sync'] ?? '').toString();
     }
     final aiCacheFile = File('${kPaths.dataDir}/ai_summary_cache.json');
     if (await aiCacheFile.exists()) {
